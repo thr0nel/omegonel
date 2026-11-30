@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Переводит ярлыки Steam на запуск через games.slice.
+# Идемпотентно. Вызывается автоматически после сверки ярлыков SLSsteam
+# (drop-in для slsteam-desktop-guardian.service), поэтому Steam/SLSsteam
+# могут перезаписывать .desktop сколько угодно — мы вернём обёртку.
+set -u
+WRAP="$HOME/.local/bin/steam-games"
+SHIM="$HOME/.local/share/SLSsteam/path/steam"
+DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+[ -d "$DIR" ] || exit 0
+
+changed=0
+for f in "$DIR"/*.desktop; do
+    [ -f "$f" ] || continue
+    # Работаем только с ярлыками, которые запускают именно шим SLSsteam.
+    if ! grep -qF "$SHIM" "$f"; then
+        continue
+    fi
+    if ! grep -qE "^Exec=$WRAP " "$f"; then
+        sed -i -E "s|^Exec=$SHIM|Exec=$WRAP $SHIM|" "$f" || continue
+        changed=1
+    fi
+    # Метка SLSsteam заставляет его guardian снова переписать Exec на голый
+    # шим, поэтому снимаем её: такие ярлыки остаются нашими.
+    if grep -qxF "X-SLSteamMoon-Patched=true" "$f"; then
+        sed -i '/^X-SLSteamMoon-Patched=true$/d' "$f" || continue
+        changed=1
+    fi
+done
+[ "$changed" = 0 ] || echo "steam-games: ярлыки обновлены"
+exit 0

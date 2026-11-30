@@ -1,0 +1,75 @@
+#!/bin/sh
+# verify-arch-usb — проверить, что Arch ISO записан на флешку байт-в-байт
+# и что получившийся носитель выглядит загрузочным (UEFI/BIOS).
+#
+#   sudo verify-arch-usb /path/to/archlinux.iso /dev/sdX
+#
+# Переменные: ARCH_ISO, ARCH_DEV — альтернатива аргументам.
+set -u
+
+ISO=${1:-${ARCH_ISO:-}}
+DEV=${2:-${ARCH_DEV:-}}
+
+die() { echo "verify-arch-usb: $*" >&2; exit 1; }
+
+if [ -z "$ISO" ] || [ -z "$DEV" ]; then
+    echo "Использование: sudo $0 /path/to/archlinux.iso /dev/sdX" >&2
+    exit 2
+fi
+[ "$(id -u)" -eq 0 ] || die "нужен root: sudo $0 \"$ISO\" \"$DEV\""
+[ -f "$ISO" ] || die "ISO не найден: $ISO"
+[ -b "$DEV" ] || die "это не блочное устройство: $DEV"
+
+part() {
+    case "$DEV" in
+        *[0-9]) printf '%sp%s' "$DEV" "$1" ;;
+        *)      printf '%s%s' "$DEV" "$1" ;;
+    esac
+}
+
+MNT=$(mktemp -d "${TMPDIR:-/tmp}/usbcheck.XXXXXX") || die "не могу создать временный каталог"
+trap 'umount "$MNT" 2>/dev/null || true; rmdir "$MNT" 2>/dev/null || true' EXIT INT TERM
+
+echo "== 1. ISO vs device (побайтовое сравнение) =="
+SZ=$(stat -c%s "$ISO") || die "не могу прочитать размер ISO"
+EXP=$(sha256sum "$ISO" | cut -d' ' -f1)
+if cmp -n "$SZ" "$ISO" "$DEV"; then
+    echo "OK: первые $SZ байт совпадают с ISO"
+else
+    echo "FAIL: содержимое отличается"
+fi
+echo "sha256 ISO: $EXP"
+
+echo
+echo "== 2. signatures / labels =="
+blkid "$DEV" || true
+
+echo
+echo "== 3. partition table =="
+sfdisk -d "$DEV" 2>/dev/null || fdisk -l "$DEV"
+
+echo
+echo "== 4. boot files present =="
+lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL,PARTTYPE "$DEV"
+
+if mount -o ro "$DEV" "$MNT" 2>/dev/null; then
+    echo "-- ISO9660 root --"
+    ls "$MNT"
+    echo "-- arch boot dir --"
+    ls "$MNT/arch/boot/x86_64" 2>/dev/null | head || true
+    umount "$MNT" 2>/dev/null || true
+else
+    echo "не удалось смонтировать ISO9660-раздел только для чтения"
+fi
+
+EFI=$(part 2)
+if [ -b "$EFI" ]; then
+    if mount -o ro "$EFI" "$MNT" 2>/dev/null; then
+        echo "-- EFI partition ($EFI) --"
+        find "$MNT" -maxdepth 3 | head -20
+        umount "$MNT" 2>/dev/null || true
+    fi
+fi
+
+echo
+echo "== done =="

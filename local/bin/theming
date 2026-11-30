@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# theming — переключение темы Waybar / foot / starship / cava / fastfetch.
+#
+#   theming on       цвета под текущие обои
+#   theming off      статичная тема из ~/.config/waybar/theme.jsonc
+#   theming toggle   переключить
+#   theming status   показать текущий режим
+
+set -euo pipefail
+
+exit_if_missing() {
+    local file="$1"
+    if [[ ! -x "$file" ]]; then
+        echo "theming: не найден $file" >&2
+        exit 1
+    fi
+}
+
+case "${1:-toggle}" in
+    -h|--help|help)
+        sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'
+        exit 0
+        ;;
+esac
+
+script="$HOME/.config/waybar/scripts/theme_wallpaper_toggle.sh"
+exit_if_missing "$script"
+exec "$script" "$@"

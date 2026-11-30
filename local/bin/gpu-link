@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Проверяет ширину PCIe-линка GPU.
+#
+# На AMD деградация x16 -> x8/x4 обычно означает плохой контакт в слоте,
+# неисправный райзер/кабель или настройки BIOS. На NVIDIA такое же состояние
+# нередко сопровождается ошибками Xid 79/56. Скрипт работает с любой картой.
+#
+#   gpu-link            проверить дискретную AMD/NVIDIA (или первую GPU)
+#   gpu-link 0000:03:00.0   проверить конкретное устройство
+set -u
+
+pick_gpu() {
+    local addr
+    # Приоритет: дискретная AMD, затем NVIDIA, затем любая VGA/3D.
+    addr="$(lspci -Dn 2>/dev/null | awk '$2 ~ /^030[02]:/ && $3 ~ /^1002:/ {print $1; exit}')"
+    [[ -n "$addr" ]] || addr="$(lspci -Dn 2>/dev/null | awk '$2 ~ /^030[02]:/ && $3 ~ /^10de:/ {print $1; exit}')"
+    [[ -n "$addr" ]] || addr="$(lspci -Dn 2>/dev/null | awk '$2 ~ /^030[02]:/ {print $1; exit}')"
+    printf '%s\n' "$addr"
+}
+
+addr="${1:-$(pick_gpu)}"
+if [[ -z "$addr" ]]; then
+    echo "gpu-link: видеокарта не найдена" >&2
+    exit 2
+fi
+
+d="/sys/bus/pci/devices/$addr"
+[[ -d "$d" ]] || { echo "gpu-link: нет устройства $addr" >&2; exit 2; }
+
+name="$(lspci -s "$addr" 2>/dev/null | sed 's/.*: //')"
+speed="$(cat "$d/current_link_speed" 2>/dev/null || echo '?')"
+width="$(cat "$d/current_link_width" 2>/dev/null || echo 0)"
+maxw="$(cat "$d/max_link_width" 2>/dev/null || echo 16)"
+maxs="$(cat "$d/max_link_speed" 2>/dev/null || echo '?')"
+
+echo "GPU: $name ($addr)"
+echo "PCIe: ${speed} x${width} (максимум устройства: ${maxs} x${maxw})"
+
+if [[ "$width" =~ ^[0-9]+$ && "$maxw" =~ ^[0-9]+$ ]] && (( width < maxw )); then
+    echo "ВНИМАНИЕ: линк деградировал до x${width} из x${maxw}." >&2
+    echo "Проверьте посадку карты в слоте, контакты, райзер и кабель питания." >&2
+    echo "Подробности: journalctl -k | grep -Ei 'pcie|amdgpu|nvidia|AER'" >&2
+    exit 1
+fi
+
+echo "OK: линк работает на полной ширине."

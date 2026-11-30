@@ -1,0 +1,15 @@
+# Static information about the filesystems.
+# See fstab(5) for details.
+
+# <file system> <dir> <type> <options> <dump> <pass>
+# /dev/sdc2
+UUID=49a221c0-b5ff-4354-9965-bc69cdf4cfd8	/         	ext4      	rw,relatime	0 1
+
+# /dev/sdc1
+UUID=BA22-44AB      	/boot     	vfat      	rw,relatime,fmask=0077,dmask=0077,codepage=437,iocharset=ascii,shortname=mixed,utf8,errors=remount-ro	0 2
+
+# /dev/sdc3
+UUID=4ec65d1e-dcf9-4429-9133-7b4b27c20b6c	/home     	ext4      	rw,relatime	0 2
+
+UUID=e750c7ea-5ccd-4b1c-bb2b-965516153420   /home/thronel/storage   ext4   defaults,noatime   0   2
+UUID=4118ff22-5838-451d-97e4-e6ad645de669  /home/thronel/hdd  ext4  defaults,noatime  0  2

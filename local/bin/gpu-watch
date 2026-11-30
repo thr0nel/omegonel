@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Ловит события GPU в журнале ядра и сразу снимает подробный снимок состояния,
+# пока система ещё жива. Работает с AMD (amdgpu), NVIDIA (nvidia) и Intel.
+# Складывает отчёты в ~/gpu-hangs/.
+#
+#   gpu-watch            следить за журналом
+#   gpu-watch --test     сделать тестовый снимок и выйти
+set -u
+
+OUTDIR="${GPU_WATCH_DIR:-$HOME/gpu-hangs}"
+COOLDOWN=60          # не чаще одного снимка в минуту на одно событие
+mkdir -p "$OUTDIR"
+
+gpu_addr() {
+    lspci -Dn 2>/dev/null | awk '$2 ~ /^030[02]:/ {print $1; exit}'
+}
+
+dump() {
+    local reason="$1" ts out addr
+    ts="$(date +%Y%m%d-%H%M%S)"
+    out="$OUTDIR/$ts.log"
+    addr="$(gpu_addr)"
+    {
+        printf '=== %s ===\nпричина: %s\n\n' "$ts" "$reason"
+        printf -- '--- uname/uptime ---\n'; uname -a; uptime
+        printf -- '\n--- dmesg (хвост) ---\n'
+        journalctl -k -n 300 --no-pager 2>/dev/null | tail -300
+        printf -- '\n--- GPU PCIe link ---\n'
+        if [[ -n "$addr" && -d "/sys/bus/pci/devices/$addr" ]]; then
+            for f in current_link_speed current_link_width max_link_speed max_link_width; do
+                [[ -r "/sys/bus/pci/devices/$addr/$f" ]] && \
+                    echo "  $f = $(cat "/sys/bus/pci/devices/$addr/$f")"
+            done
+        else
+            echo "  GPU PCI-адрес не найден"
+        fi
+        printf -- '\n--- amdgpu sysfs ---\n'
+        found=0
+        for card in /sys/class/drm/card[0-9]*/device; do
+            [[ -d "$card" ]] || continue
+            grep -q '^DRIVER=amdgpu$' "$card/uevent" 2>/dev/null || continue
+            found=1
+            echo "$card"
+            for f in gpu_busy_percent mem_info_vram_used mem_info_vram_total \
+                     pp_dpm_sclk pp_dpm_mclk power_dpm_state power_dpm_force_performance_level; do
+                [[ -r "$card/$f" ]] && { echo "  $f:"; sed 's/^/    /' "$card/$f" | head -20; }
+            done
+            for hw in "$card"/hwmon/hwmon*; do
+                [[ -d "$hw" ]] || continue
+                echo "  hwmon: $hw ($(cat "$hw/name" 2>/dev/null))"
+                for t in "$hw"/temp*_input "$hw"/fan*_input; do
+                    [[ -r "$t" ]] && echo "    $(basename "$t") = $(cat "$t")"
+                done
+            done
+        done
+        (( found )) || echo "  amdgpu не найден"
+        if command -v nvidia-smi >/dev/null 2>&1; then
+            printf -- '\n--- nvidia-smi -q ---\n'
+            timeout 8 nvidia-smi -q 2>&1 | head -120
+        fi
+        printf -- '\n--- lspci GPU ---\n'
+        [[ -n "$addr" ]] && timeout 8 lspci -vv -s "$addr" 2>&1 | head -120
+        printf -- '\n--- память ---\n'; free -h
+        printf -- '\n--- топ по RSS ---\n'
+        ps -eo pid,ppid,comm,rss,pcpu --sort=-rss 2>/dev/null | head -25
+        printf -- '\n--- games.slice ---\n'
+        timeout 5 systemd-cgls --user-unit games.slice --no-pager 2>/dev/null | head -40
+    } >"$out" 2>&1
+    ls -1t "$OUTDIR"/*.log 2>/dev/null | tail -n +11 | xargs -r rm -f
+    echo "gpu-watch: снимок сохранён: $out" >&2
+}
+
+if [[ "${1:-}" == "--test" ]]; then
+    dump "ручной тест"
+    exit 0
+fi
+
+last=0
+journalctl -k -f -o cat 2>/dev/null | while IFS= read -r line; do
+    case "$line" in
+        *Xid*|*"fallen off the bus"*|*"Flip event timeout"*|*"nvidia-modeset: ERROR"*|\
+        *"amdgpu"*ERROR*|*"amdgpu"*"GPU reset"*|*"amdgpu"*"ring"*timeout*|\
+        *"amdgpu"*"page fault"*|*"drm"*ERROR*|*"drm"*timeout*|\
+        *AER*|*MCE*|*"hung task"*|*"soft lockup"*)
+            now="$(date +%s)"
+            if (( now - last >= COOLDOWN )); then
+                last="$now"
+                dump "$line"
+            fi
+            ;;
+    esac
+done

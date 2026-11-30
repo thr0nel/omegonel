@@ -1,0 +1,12 @@
+UNIT FILE                      STATE   PRESET
+slsteam-desktop-guardian.path  enabled enabled
+pipewire-pulse.service         enabled enabled
+pipewire.service               enabled enabled
+wireplumber.service            enabled enabled
+xdg-user-dirs.service          enabled enabled
+p11-kit-server.socket          enabled enabled
+pipewire-pulse.socket          enabled enabled
+pipewire.socket                enabled enabled
+slsteam-desktop-guardian.timer enabled enabled
+
+9 unit files listed.

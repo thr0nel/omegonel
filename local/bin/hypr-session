@@ -1,0 +1,1817 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+hypr-session — сохранение и восстановление сессии Hyprland.
+
+Что делает:
+  * периодически сохраняет список окон (класс, заголовок, рабочий стол,
+    геометрия, команда запуска) и фоновые процессы;
+  * при следующем входе показывает список и спрашивает, что открыть;
+  * запускает выбранные приложения и по возможности расставляет окна
+    по сохранённым рабочим столам.
+
+Команды:
+  hypr-session start           запустить watcher и (если нужно) показать вопрос
+  hypr-session watch           только watcher
+  hypr-session save [--force]  сохранить снимок сейчас
+  hypr-session list            показать, что сейчас попало бы в снимок
+  hypr-session restore [--all] [--dry-run] [--timeout N]
+  hypr-session status
+"""
+
+from __future__ import annotations
+
+import argparse
+import configparser
+import fcntl
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+HOME = Path.home()
+XDG_STATE_HOME = Path(os.environ.get("XDG_STATE_HOME", str(HOME / ".local/state")))
+XDG_CONFIG_HOME = Path(os.environ.get("XDG_CONFIG_HOME", str(HOME / ".config")))
+STATE_DIR = XDG_STATE_HOME / "hypr-session-restore"
+CONFIG_DIR = XDG_CONFIG_HOME / "hypr-session-restore"
+SNAPSHOT_FILE = STATE_DIR / "snapshot.json"
+PROMPT_FILE = STATE_DIR / "prompted.json"
+WATCH_LOCK = STATE_DIR / "watcher.lock"
+WATCH_PID = STATE_DIR / "watcher.pid"
+START_LOCK = STATE_DIR / "start.lock"
+LOG_FILE = STATE_DIR / "hypr-session.log"
+EXTRA_BACKGROUND_FILE = CONFIG_DIR / "extra-background.txt"
+UNCHECKED_FILE = CONFIG_DIR / "unchecked.txt"
+
+SCHEMA_VERSION = 1
+DEFAULT_INTERVAL = 3.0
+DEFAULT_DELAY = 3.0
+DEFAULT_PROMPT_TIMEOUT = 300
+
+# Классы окон, которые не надо сохранять.
+EXCLUDED_WINDOW_CLASSES = {
+    "zenity",
+    "rofi",
+    "hl-session",
+    "xwaylandvideobridge",
+}
+
+# Процессы инфраструктуры сессии: их и всех их потомков не сохраняем.
+INFRA_EXES = {
+    "systemd", "sd-pam", "dbus-broker", "dbus-broker-launch", "dbus-daemon",
+    "pipewire", "pipewire-pulse", "wireplumber",
+    "xdg-desktop-portal", "xdg-desktop-portal-gtk",
+    "xdg-desktop-portal-hyprland", "xdg-document-portal",
+    "xdg-permission-store", "at-spi-bus-launcher", "at-spi2-registryd",
+    "dconf-service", "Hyprland", "Xwayland", "start-hyprland",
+    "sddm-helper", "uwsm", "signal-handler.sh", "waitpid",
+    "polkit-kde-authentication-agent-1", "polkitd",
+    "waybar", "dunst", "nm-applet", "wl-paste", "cliphist",
+    "qs", "quickshell", "awww-daemon", "playerctl", "nvtop",
+    "gpu_usage.sh", "bash", "zsh", "sh", "sleep", "jq", "tr",
+    "grep", "sed", "awk", "pacman", "hyprctl", "zenity", "rofi",
+    "xwaylandvideobridge", "xdg-open", "gio", "gtk-launch",
+    "dbus-launch", "dbus-run-session", "dbus-update-activation-environment",
+}
+
+WRAPPER_EXES = {
+    "flatpak", "bwrap", "gtk-launch", "gio", "xdg-open", "env",
+    "sh", "bash", "python", "python3", "electron",
+}
+
+# Вспомогательные процессы, argv которых нельзя запускать напрямую:
+# это дочерние процессы приложения, а не его точка входа. Для них берём
+# команду из .desktop (например, steamwebhelper вместо Steam).
+HELPER_EXES = {
+    "steamwebhelper", "steamerrorreporter", "steamservice",
+    "discordcrashpad", "crashpad_handler", "chrome_crashpad_handler",
+}
+
+# Окна игр Steam имеют класс steam_app_<appid>. Запускать их надо через
+# steam://rungameid/<appid>, а не через argv процесса Proton/Wine.
+STEAM_APP_CLASS_RE = re.compile(r"^steam_app_(\d+)$", re.IGNORECASE)
+
+_DESKTOP_CACHE: list[dict[str, Any]] | None = None
+_DESKTOP_INDEX: dict[str, Any] | None = None
+
+
+# ---------------------------------------------------------------------------
+# Утилиты
+# ---------------------------------------------------------------------------
+
+def ensure_dirs() -> None:
+    for d in (STATE_DIR, CONFIG_DIR):
+        d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        os.chmod(STATE_DIR, 0o700)
+        os.chmod(CONFIG_DIR, 0o700)
+    except OSError:
+        pass
+
+
+def log(message: str) -> None:
+    line = f"{datetime.now().isoformat(timespec='seconds')}  {message}\n"
+    try:
+        ensure_dirs()
+        if LOG_FILE.exists() and LOG_FILE.stat().st_size > 1_000_000:
+            try:
+                LOG_FILE.replace(LOG_FILE.with_suffix(".log.1"))
+            except OSError:
+                pass
+        with LOG_FILE.open("a", encoding="utf-8") as fh:
+            fh.write(line)
+    except OSError:
+        pass
+    if os.environ.get("HYPR_SESSION_DEBUG"):
+        sys.stderr.write(line)
+
+
+def boot_id() -> str:
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        return "unknown"
+
+
+def hyprland_socket_exists() -> bool:
+    """False, если Hyprland уже завершился (или instance signature устарел)."""
+    signature = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    if not signature:
+        return True
+    runtime = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    return (Path(runtime) / "hypr" / signature / ".socket.sock").exists()
+
+
+def atomic_write_json(path: Path, data: Any) -> None:
+    ensure_dirs()
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False, indent=2)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def read_json(path: Path) -> Any | None:
+    try:
+        with path.open("r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def prompted_boot() -> str | None:
+    data = read_json(PROMPT_FILE)
+    if isinstance(data, dict):
+        value = data.get("boot_id")
+        return value if isinstance(value, str) else None
+    return None
+
+
+def mark_prompted(value: str | None = None) -> None:
+    atomic_write_json(PROMPT_FILE, {"boot_id": value or boot_id(), "at": now_iso()})
+
+
+def now_iso() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def fmt_saved_at(value: str | None) -> str:
+    if not value:
+        return "неизвестно"
+    try:
+        dt = datetime.fromisoformat(value)
+        return dt.strftime("%d.%m.%Y %H:%M")
+    except ValueError:
+        return value
+
+
+def shorten(text: str, limit: int = 140) -> str:
+    text = " ".join(str(text).replace("\t", " ").replace("\n", " ").split())
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1] + "…"
+
+
+def lua_quote(value: str) -> str:
+    out = ['"']
+    for ch in value:
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == '"':
+            out.append('\\"')
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch == "\r":
+            out.append("\\r")
+        elif ch == "\t":
+            out.append("\\t")
+        elif ord(ch) < 32:
+            out.append("\\%03d" % ord(ch))
+        else:
+            out.append(ch)
+    out.append('"')
+    return "".join(out)
+
+
+def lua_table(rules: dict[str, Any]) -> str:
+    if not rules:
+        return "{}"
+    parts: list[str] = []
+    for key, value in rules.items():
+        if isinstance(value, bool):
+            encoded = "true" if value else "false"
+        elif isinstance(value, (int, float)):
+            encoded = str(value)
+        else:
+            encoded = lua_quote(str(value))
+        parts.append(f"{key} = {encoded}")
+    return "{" + ", ".join(parts) + "}"
+
+
+def basename(path: str | None) -> str:
+    if not path:
+        return ""
+    return os.path.basename(path.rstrip("/"))
+
+
+def clean_deleted(exe: str) -> str:
+    return exe.removesuffix(" (deleted)")
+
+
+# ---------------------------------------------------------------------------
+# Hyprland
+# ---------------------------------------------------------------------------
+
+def hyprctl(args: list[str], timeout: float = 5.0) -> subprocess.CompletedProcess[str] | None:
+    exe = shutil.which("hyprctl")
+    if not exe:
+        return None
+    try:
+        return subprocess.run(
+            [exe, *args],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=os.environ.copy(),
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        log(f"hyprctl {args!r} failed: {exc}")
+        return None
+
+
+def hyprctl_json(command: str) -> Any | None:
+    result = hyprctl([command, "-j"])
+    if result is None or result.returncode != 0:
+        return None
+    try:
+        return json.loads(result.stdout)
+    except ValueError as exc:
+        log(f"hyprctl {command} -j: bad JSON: {exc}")
+        return None
+
+
+def hypr_eval_ok(code: str) -> bool:
+    result = hyprctl(["eval", code])
+    if result is None or result.returncode != 0:
+        if result is not None:
+            log(f"hyprctl eval failed ({result.returncode}): {result.stdout.strip()} {result.stderr.strip()}")
+        return False
+    out = (result.stdout or "").strip()
+    if out.lower().startswith("error") or "error:" in out.lower():
+        log(f"hyprctl eval returned error: {out}")
+        return False
+    return True
+
+
+def hypr_exec(cmdline: list[str], rules: dict[str, Any]) -> bool:
+    if not cmdline:
+        return False
+    command = shlex.join(cmdline)
+    # Слишком длинную команду hyprctl может не принять — запустим напрямую.
+    if len(command) > 6000:
+        return spawn_detached(cmdline)
+    code = f"hl.exec_cmd({lua_quote(command)}, {lua_table(rules)})"
+    if hypr_eval_ok(code):
+        return True
+    log(f"hl.exec_cmd failed, fallback to direct spawn: {command}")
+    return spawn_detached(cmdline)
+
+
+def get_clients() -> list[dict[str, Any]]:
+    data = hyprctl_json("clients")
+    return data if isinstance(data, list) else []
+
+
+def get_monitors() -> dict[int, str]:
+    data = hyprctl_json("monitors")
+    out: dict[int, str] = {}
+    if isinstance(data, list):
+        for item in data:
+            if isinstance(item, dict) and isinstance(item.get("id"), int):
+                out[item["id"]] = str(item.get("name") or item["id"])
+    return out
+
+
+def get_active_window() -> dict[str, Any] | None:
+    data = hyprctl_json("activewindow")
+    return data if isinstance(data, dict) and data.get("class") else None
+
+
+# ---------------------------------------------------------------------------
+# /proc
+# ---------------------------------------------------------------------------
+
+def read_proc(pid: int) -> dict[str, Any] | None:
+    base = Path("/proc") / str(pid)
+    try:
+        st = base.stat()
+        if st.st_uid != os.getuid():
+            return None
+
+        argv: list[str] = []
+        try:
+            raw = (base / "cmdline").read_bytes()
+            argv = [part.decode("utf-8", "replace") for part in raw.split(b"\0") if part]
+        except OSError:
+            pass
+
+        try:
+            exe = clean_deleted(os.readlink(base / "exe"))
+        except OSError:
+            exe = ""
+
+        ppid = 0
+        name = ""
+        try:
+            for line in (base / "status").read_text(errors="replace").splitlines():
+                if line.startswith("PPid:"):
+                    ppid = int(line.split(":", 1)[1].strip())
+                elif line.startswith("Name:"):
+                    name = line.split(":", 1)[1].strip()
+        except (OSError, ValueError):
+            pass
+
+        try:
+            cgroup = (base / "cgroup").read_text(errors="replace").strip()
+        except OSError:
+            cgroup = ""
+
+        return {
+            "pid": pid,
+            "ppid": ppid,
+            "uid": st.st_uid,
+            "name": name,
+            "argv": argv,
+            "exe": exe,
+            "cgroup": cgroup,
+        }
+    except (OSError, ProcessLookupError):
+        return None
+
+
+def list_user_procs() -> dict[int, dict[str, Any]]:
+    procs: dict[int, dict[str, Any]] = {}
+    try:
+        entries = list(Path("/proc").iterdir())
+    except OSError:
+        return procs
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        proc = read_proc(int(entry.name))
+        if proc is not None:
+            procs[proc["pid"]] = proc
+    return procs
+
+
+def is_descendant(pid: int, roots: set[int], procs: dict[int, dict[str, Any]]) -> bool:
+    seen: set[int] = set()
+    current = pid
+    while current and current not in seen:
+        if current in roots:
+            return True
+        seen.add(current)
+        proc = procs.get(current)
+        if proc is None:
+            return False
+        current = int(proc.get("ppid") or 0)
+    return False
+
+
+def systemd_user_pid(procs: dict[int, dict[str, Any]]) -> int | None:
+    for pid, proc in procs.items():
+        name = (proc.get("name") or basename(proc.get("exe"))).lower()
+        if name == "systemd" and "--user" in (proc.get("argv") or []):
+            return pid
+    return None
+
+
+# ---------------------------------------------------------------------------
+# .desktop
+# ---------------------------------------------------------------------------
+
+def _desktop_dirs() -> list[Path]:
+    dirs = [
+        HOME / ".local/share/applications",
+        Path("/usr/share/applications"),
+        Path("/var/lib/flatpak/exports/share/applications"),
+        HOME / ".local/share/flatpak/exports/share/applications",
+    ]
+    return [d for d in dirs if d.is_dir()]
+
+
+def _clean_exec(value: str) -> list[str]:
+    try:
+        parts = shlex.split(value)
+    except ValueError:
+        parts = value.split()
+    cleaned: list[str] = []
+    for part in parts:
+        if part in {"%U", "%u", "%F", "%f", "%i", "%c", "%k", "%D", "%N", "%V", "%m"}:
+            continue
+        if "%" in part and len(part) <= 2:
+            continue
+        cleaned.append(part)
+    while cleaned and cleaned[-1] == "--":
+        cleaned.pop()
+    return cleaned
+
+
+def _first_command_token(argv: list[str]) -> str:
+    i = 0
+    while i < len(argv):
+        token = argv[i]
+        if token in {"env", "sh", "bash"} and i + 1 < len(argv):
+            i += 1
+            continue
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", token):
+            i += 1
+            continue
+        return token
+    return ""
+
+
+def _desktop_name(section: configparser.SectionProxy) -> str:
+    lang = os.environ.get("LANG", "")
+    candidates = []
+    if lang:
+        candidates.append(lang.split(".")[0])
+        candidates.append(lang.split("_")[0])
+    candidates.extend(["ru", "en"])
+    for code in candidates:
+        value = section.get(f"Name[{code}]")
+        if value:
+            return value
+    return section.get("Name") or ""
+
+
+def desktop_entries() -> list[dict[str, Any]]:
+    global _DESKTOP_CACHE
+    if _DESKTOP_CACHE is not None:
+        return _DESKTOP_CACHE
+
+    entries: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for directory in _desktop_dirs():
+        for path in sorted(directory.glob("*.desktop")):
+            entry_id = path.stem
+            if entry_id in seen_ids:
+                continue
+            seen_ids.add(entry_id)
+            parser = configparser.ConfigParser(interpolation=None, strict=False)
+            parser.optionxform = str
+            try:
+                parser.read(path, encoding="utf-8")
+            except (OSError, configparser.Error):
+                continue
+            if not parser.has_section("Desktop Entry"):
+                continue
+            section = parser["Desktop Entry"]
+            if section.get("Type", "Application") != "Application":
+                continue
+            if section.get("Hidden", "").lower() == "true":
+                continue
+
+            exec_argv = _clean_exec(section.get("Exec", ""))
+            first = _first_command_token(exec_argv)
+            entries.append(
+                {
+                    "id": entry_id,
+                    "file": str(path),
+                    "name": _desktop_name(section) or entry_id,
+                    "exec": section.get("Exec", ""),
+                    "exec_argv": exec_argv,
+                    "exec_base": basename(first),
+                    "tryexec_base": basename(section.get("TryExec", "")),
+                    "wm_class": section.get("StartupWMClass", ""),
+                    "terminal": section.get("Terminal", "").lower() == "true",
+                    "nodisplay": section.get("NoDisplay", "").lower() == "true",
+                }
+            )
+
+    _DESKTOP_CACHE = entries
+    return entries
+
+
+def _desktop_index() -> dict[str, dict[str, Any]]:
+    global _DESKTOP_INDEX
+    if _DESKTOP_INDEX is not None:
+        return _DESKTOP_INDEX
+
+    index: dict[str, dict[str, Any]] = {"wm": {}, "id": {}, "exec": {}}
+    for entry in desktop_entries():
+        wm = (entry.get("wm_class") or "").lower()
+        if wm:
+            index["wm"].setdefault(wm, entry)
+        index["id"].setdefault(entry["id"].lower(), entry)
+        for base in {entry.get("exec_base"), entry.get("tryexec_base")}:
+            if base:
+                index["exec"].setdefault(str(base).lower(), entry)
+    _DESKTOP_INDEX = index
+    return index
+
+
+def find_desktop_entry(
+    class_name: str = "",
+    initial_class: str = "",
+    exe: str = "",
+    argv: list[str] | None = None,
+) -> dict[str, Any] | None:
+    index = _desktop_index()
+    candidates = [c.lower() for c in (class_name, initial_class) if c]
+    for candidate in candidates:
+        if candidate in index["wm"]:
+            return index["wm"][candidate]
+    for candidate in candidates:
+        if candidate in index["id"]:
+            return index["id"][candidate]
+
+    bases: list[str] = []
+    if exe:
+        bases.append(basename(exe).lower())
+    if argv:
+        bases.append(basename(argv[0]).lower())
+        first = _first_command_token(argv)
+        if first:
+            bases.append(basename(first).lower())
+    for base in bases:
+        if base and base in index["exec"]:
+            return index["exec"][base]
+    return None
+
+
+def _steam_launcher_argv() -> list[str]:
+    """Команда запуска клиента Steam (учитывая SLSsteam/кастомный .desktop)."""
+    index = _desktop_index()
+    for entry in (index["id"].get("steam"), index["wm"].get("steam")):
+        if entry and entry.get("exec_argv"):
+            return list(entry["exec_argv"])
+
+    for entry in desktop_entries():
+        if entry.get("id", "").lower() == "steam" and entry.get("exec_argv"):
+            return list(entry["exec_argv"])
+
+    candidates = [
+        HOME / ".local/share/SLSsteam/path/steam",
+        Path("/usr/bin/steam"),
+    ]
+    which_steam = shutil.which("steam")
+    if which_steam:
+        candidates.append(Path(which_steam))
+    for candidate in candidates:
+        try:
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return [str(candidate)]
+        except OSError:
+            continue
+    return []
+
+
+def _steam_app_info(class_name: str, initial_class: str) -> dict[str, Any] | None:
+    """Для окна игры Steam вернуть appid, .desktop-запись и команду запуска."""
+    for value in (class_name, initial_class):
+        match = STEAM_APP_CLASS_RE.match(str(value or "").strip())
+        if not match:
+            continue
+
+        appid = match.group(1)
+        needle = f"rungameid/{appid}"
+        entry: dict[str, Any] | None = None
+        for candidate in desktop_entries():
+            if needle in (candidate.get("exec") or ""):
+                entry = candidate
+                break
+
+        if entry and entry.get("exec_argv"):
+            launch = list(entry["exec_argv"])
+        else:
+            launcher = _steam_launcher_argv()
+            launch = [*launcher, f"steam://rungameid/{appid}"] if launcher else []
+
+        return {"appid": appid, "entry": entry, "launch": launch}
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Сбор снимка
+# ---------------------------------------------------------------------------
+
+def _choose_launch(
+    argv: list[str], exe: str, entry: dict[str, Any] | None
+) -> list[str]:
+    argv = [a for a in (argv or []) if a]
+    if argv:
+        base = basename(argv[0]).lower()
+        first = argv[0]
+        relative_unresolved = not os.path.isabs(first) and shutil.which(first) is None
+        if entry and entry.get("exec_argv") and (
+            base in WRAPPER_EXES
+            or base in HELPER_EXES
+            or len(argv) > 40
+            or first.startswith("./")
+            or "\\" in first
+            or relative_unresolved
+        ):
+            return list(entry["exec_argv"])
+        return argv
+    if entry and entry.get("exec_argv"):
+        return list(entry["exec_argv"])
+    if exe:
+        return [exe]
+    return []
+
+
+def _hypr_autostart_basenames() -> set[str]:
+    names: set[str] = set()
+    files = [
+        HOME / ".config/hypr/hyprland.lua",
+        HOME / ".config/hypr/hyprland.conf",
+    ]
+    for path in files:
+        try:
+            text = path.read_text(errors="replace")
+        except OSError:
+            continue
+        for match in re.finditer(r"hl\.exec_cmd\s*\(\s*['\"]([^'\"]+)['\"]", text):
+            try:
+                parts = shlex.split(match.group(1))
+            except ValueError:
+                parts = match.group(1).split()
+            if parts:
+                names.add(basename(parts[0]).lower())
+        for match in re.finditer(r"^\s*exec-once\s*=\s*(.+)$", text, re.MULTILINE):
+            try:
+                parts = shlex.split(match.group(1))
+            except ValueError:
+                parts = match.group(1).split()
+            if parts:
+                names.add(basename(parts[0]).lower())
+
+    autostart_dir = HOME / ".config/autostart"
+    if autostart_dir.is_dir():
+        for path in autostart_dir.glob("*.desktop"):
+            parser = configparser.ConfigParser(interpolation=None, strict=False)
+            parser.optionxform = str
+            try:
+                parser.read(path, encoding="utf-8")
+            except (OSError, configparser.Error):
+                continue
+            if not parser.has_section("Desktop Entry"):
+                continue
+            section = parser["Desktop Entry"]
+            for key in ("Exec", "TryExec"):
+                value = section.get(key, "")
+                if not value:
+                    continue
+                try:
+                    parts = shlex.split(value)
+                except ValueError:
+                    parts = value.split()
+                if parts:
+                    names.add(basename(parts[0]).lower())
+    return names
+
+
+def _is_autostart(proc: dict[str, Any], autostart_names: set[str], window: bool) -> bool:
+    cgroup = proc.get("cgroup", "")
+    argv = proc.get("argv") or []
+    exe = basename(proc.get("exe"))
+    bases = {exe.lower()}
+    if argv:
+        bases.add(basename(argv[0]).lower())
+        first = _first_command_token(argv)
+        if first:
+            bases.add(basename(first).lower())
+
+    if "@autostart" in cgroup:
+        return True
+    for base in bases:
+        if not base:
+            continue
+        if base in autostart_names:
+            return True
+        for name in autostart_names:
+            if name and (base.startswith(name) or name.startswith(base)):
+                return True
+    if not window and "wayland-wm@" in cgroup:
+        return True
+    return False
+
+
+def _window_classes(window: dict[str, Any]) -> set[str]:
+    return {
+        str(value).lower()
+        for value in (window.get("class"), window.get("initial_class"))
+        if value
+    }
+
+
+def _is_steam_client_window(window: dict[str, Any]) -> bool:
+    return bool(_window_classes(window) & {"steam"})
+
+
+def collect_windows() -> list[dict[str, Any]]:
+    clients = get_clients()
+    monitors = get_monitors()
+    autostart_names = _hypr_autostart_basenames()
+    windows: list[dict[str, Any]] = []
+
+    for client in clients:
+        if not isinstance(client, dict):
+            continue
+        if not client.get("mapped", True):
+            continue
+
+        class_name = str(client.get("class") or client.get("initialClass") or "")
+        initial_class = str(client.get("initialClass") or class_name)
+        if class_name.lower() in EXCLUDED_WINDOW_CLASSES:
+            continue
+
+        title = str(client.get("title") or client.get("initialTitle") or "").strip()
+        if not class_name and not title:
+            continue
+
+        pid = client.get("pid")
+        proc = read_proc(pid) if isinstance(pid, int) and pid > 0 else None
+        argv = list(proc.get("argv") or []) if proc else []
+        exe = clean_deleted(proc.get("exe") or "") if proc else ""
+        entry = find_desktop_entry(class_name, initial_class, exe, argv)
+        steam_app = _steam_app_info(class_name, initial_class)
+        if steam_app:
+            entry = steam_app.get("entry") or entry
+            launch = steam_app.get("launch") or _choose_launch(argv, exe, entry)
+        else:
+            launch = _choose_launch(argv, exe, entry)
+
+        workspace = client.get("workspace") or {}
+        ws_name = str(workspace.get("name") or workspace.get("id") or "")
+        ws_id = workspace.get("id")
+        monitor_id = client.get("monitor")
+        monitor_name = monitors.get(monitor_id, str(monitor_id)) if isinstance(monitor_id, int) else ""
+
+        at = client.get("at") or [0, 0]
+        size = client.get("size") or [0, 0]
+
+        windows.append(
+            {
+                "kind": "window",
+                "class": class_name,
+                "initial_class": initial_class,
+                "title": title,
+                "initial_title": str(client.get("initialTitle") or ""),
+                "workspace": ws_name,
+                "workspace_id": ws_id,
+                "monitor": monitor_name,
+                "floating": bool(client.get("floating")),
+                "fullscreen": int(client.get("fullscreen") or 0),
+                "pinned": bool(client.get("pinned")),
+                "at": [int(at[0]), int(at[1])] if len(at) >= 2 else [0, 0],
+                "size": [int(size[0]), int(size[1])] if len(size) >= 2 else [0, 0],
+                "pid": pid if isinstance(pid, int) else 0,
+                "exe": exe,
+                "argv": argv,
+                "launch": launch,
+                "launch_key": shlex.join(launch) if launch else "",
+                "desktop_id": entry["id"] if entry else "",
+                "app_name": entry["name"] if entry else (class_name or basename(exe)),
+                "autostart": _is_autostart(proc, autostart_names, window=True) if proc else False,
+                "xwayland": bool(client.get("xwayland")),
+            }
+        )
+
+    windows.sort(
+        key=lambda w: (
+            str(w.get("workspace", "")),
+            str(w.get("app_name", "")).lower(),
+            str(w.get("title", "")).lower(),
+        )
+    )
+    return windows
+
+
+def _read_extra_background() -> list[str]:
+    patterns: list[str] = []
+    try:
+        for line in EXTRA_BACKGROUND_FILE.read_text(errors="replace").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#"):
+                patterns.append(line.lower())
+    except OSError:
+        pass
+    return patterns
+
+
+def _matches_extra_background(argv: list[str], patterns: list[str]) -> bool:
+    if not patterns:
+        return False
+    joined = " ".join(argv).lower()
+    return any(pattern in joined for pattern in patterns)
+
+
+def collect_background(
+    windows: list[dict[str, Any]], procs: dict[int, dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
+    procs = procs if procs is not None else list_user_procs()
+    autostart_names = _hypr_autostart_basenames()
+    extra_patterns = _read_extra_background()
+
+    sysd_pid = systemd_user_pid(procs)
+
+    roots: set[int] = {os.getpid()}
+    for window in windows:
+        pid = window.get("pid")
+        if isinstance(pid, int) and pid > 0:
+            roots.add(pid)
+
+    for pid, proc in procs.items():
+        # PID 1 / systemd --user — предки вообще всех процессов, их нельзя
+        # добавлять в roots, иначе мы отфильтруем всю сессию.
+        if pid == 1 or pid == sysd_pid:
+            continue
+        exe_base = basename(proc.get("exe"))
+        argv_join = " ".join(proc.get("argv") or [])
+        if exe_base in INFRA_EXES:
+            roots.add(pid)
+        if "hypr-session" in argv_join:
+            roots.add(pid)
+
+    windows_launch = {
+        w.get("launch_key") for w in windows if w.get("launch_key")
+    }
+
+    background: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    for pid, proc in sorted(procs.items()):
+        if pid in roots or is_descendant(pid, roots, procs):
+            continue
+        ppid = int(proc.get("ppid") or 0)
+        if ppid not in {0, 1, sysd_pid}:
+            continue
+
+        exe = clean_deleted(proc.get("exe") or "")
+        exe_base = basename(exe)
+        argv = list(proc.get("argv") or [])
+        if not exe_base and not argv:
+            continue
+        if exe_base in INFRA_EXES:
+            continue
+        if any("hypr-session" in arg for arg in argv):
+            continue
+
+        entry = find_desktop_entry("", "", exe, argv)
+        if entry is None and not _matches_extra_background(argv, extra_patterns):
+            continue
+
+        launch = _choose_launch(argv, exe, entry)
+        if not launch:
+            continue
+        launch_key = shlex.join(launch)
+        if launch_key in windows_launch or launch_key in seen:
+            continue
+        seen.add(launch_key)
+
+        background.append(
+            {
+                "kind": "background",
+                "name": entry["name"] if entry else (exe_base or basename(argv[0])),
+                "class": "",
+                "title": "",
+                "cmd_display": launch_key,
+                "launch": launch,
+                "launch_key": launch_key,
+                "exe": exe,
+                "pid": pid,
+                "ppid": ppid,
+                "cgroup": proc.get("cgroup", ""),
+                "desktop_id": entry["id"] if entry else "",
+                "autostart": _is_autostart(proc, autostart_names, window=False),
+            }
+        )
+
+    background.sort(key=lambda b: str(b.get("name", "")).lower())
+    return background
+
+
+def collect_snapshot() -> dict[str, Any]:
+    windows = collect_windows()
+    procs = list_user_procs()
+    background = collect_background(windows, procs)
+
+    # Если приложение уже есть как окно, не дублируем его в фоновых.
+    window_launch = {w.get("launch_key") for w in windows if w.get("launch_key")}
+    background = [b for b in background if b.get("launch_key") not in window_launch]
+
+    return {
+        "version": SCHEMA_VERSION,
+        "saved_at": now_iso(),
+        "boot_id": boot_id(),
+        "hostname": os.uname().nodename,
+        "hyprland": os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", ""),
+        "windows": windows,
+        "background": background,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Сохранение
+# ---------------------------------------------------------------------------
+
+def _pending_previous_snapshot() -> bool:
+    """Есть снимок с прошлой загрузки, но пользователь ещё не ответил."""
+    snap = read_json(SNAPSHOT_FILE)
+    if not isinstance(snap, dict):
+        return False
+    snap_boot = snap.get("boot_id")
+    current = boot_id()
+    return bool(snap_boot and snap_boot != current and prompted_boot() != current)
+
+
+def save_snapshot(force: bool = False, final: bool = False) -> bool:
+    ensure_dirs()
+    if not force and _pending_previous_snapshot():
+        log("save skipped: waiting for the restore prompt")
+        return False
+    if not hyprland_socket_exists():
+        log("save skipped: Hyprland instance is gone")
+        return False
+
+    snapshot = collect_snapshot()
+    old = read_json(SNAPSHOT_FILE)
+
+    # При выходе Hyprland может закрывать окна по одному. Не затираем
+    # последний полный снимок частичным.
+    if final and isinstance(old, dict) and old.get("boot_id") == snapshot.get("boot_id"):
+        old_windows = len(old.get("windows") or [])
+        new_windows = len(snapshot.get("windows") or [])
+        if old_windows > 0 and new_windows < old_windows:
+            log(
+                "final save skipped: window list shrank "
+                f"({old_windows} -> {new_windows})"
+            )
+            return False
+
+    if isinstance(old, dict) and not force:
+        a = {"windows": old.get("windows"), "background": old.get("background")}
+        b = {"windows": snapshot.get("windows"), "background": snapshot.get("background")}
+        if a == b and old.get("boot_id") == snapshot.get("boot_id"):
+            return False
+
+    atomic_write_json(SNAPSHOT_FILE, snapshot)
+    log(
+        "snapshot saved: "
+        f"{len(snapshot['windows'])} windows, {len(snapshot['background'])} background"
+    )
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Запуск процессов
+# ---------------------------------------------------------------------------
+
+def spawn_detached(cmdline: list[str]) -> bool:
+    if not cmdline:
+        return False
+    try:
+        subprocess.Popen(
+            cmdline,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            cwd=str(HOME),
+            env=os.environ.copy(),
+        )
+        return True
+    except OSError as exc:
+        log(f"spawn failed {cmdline!r}: {exc}")
+        try:
+            subprocess.Popen(
+                ["/bin/sh", "-c", shlex.join(cmdline)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                cwd=str(HOME),
+                env=os.environ.copy(),
+            )
+            return True
+        except OSError as exc2:
+            log(f"shell spawn failed {cmdline!r}: {exc2}")
+            return False
+
+
+def process_running(cmdline: list[str]) -> bool:
+    if not cmdline:
+        return False
+    target_argv = [a for a in cmdline if a]
+    target_base = basename(target_argv[0]).lower()
+    if not target_base:
+        return False
+
+    own = os.getpid()
+    for pid, proc in list_user_procs().items():
+        if pid == own:
+            continue
+        argv = proc.get("argv") or []
+        exe_base = basename(proc.get("exe")).lower()
+        if exe_base == target_base:
+            return True
+        if argv:
+            if basename(argv[0]).lower() == target_base:
+                return True
+            if len(argv) >= len(target_argv) and argv[: len(target_argv)] == target_argv:
+                return True
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Восстановление
+# ---------------------------------------------------------------------------
+
+def _window_matches(current: dict[str, Any], saved: dict[str, Any]) -> bool:
+    saved_classes = _window_classes(saved)
+    if not saved_classes:
+        return False
+    current_classes = {
+        str(value).lower()
+        for value in (current.get("class"), current.get("initialClass"))
+        if value
+    }
+    return bool(saved_classes & current_classes)
+
+
+def _selected_windows(snapshot: dict[str, Any], selected: set[int]) -> list[dict[str, Any]]:
+    return [
+        w
+        for i, w in enumerate(snapshot.get("windows") or [])
+        if i in selected and isinstance(w, dict)
+    ]
+
+
+def _selected_background(snapshot: dict[str, Any], selected: set[int]) -> list[dict[str, Any]]:
+    offset = len(snapshot.get("windows") or [])
+    return [
+        b
+        for i, b in enumerate(snapshot.get("background") or [])
+        if (offset + i) in selected and isinstance(b, dict)
+    ]
+
+
+def restore_snapshot(
+    snapshot: dict[str, Any], selected: set[int], dry_run: bool = False
+) -> dict[str, int]:
+    windows = _selected_windows(snapshot, selected)
+    backgrounds = _selected_background(snapshot, selected)
+
+    # Steam сначала, затем игры: steam://rungameid должен попасть уже в
+    # запущенный клиент, иначе ссылка может потеряться при старте Steam.
+    launch_order = sorted(
+        windows,
+        key=lambda w: 0 if _is_steam_client_window(w) else 1,
+    )
+
+    stats = {"windows_started": 0, "windows_skipped": 0, "background_started": 0, "background_skipped": 0}
+    if dry_run:
+        for window in windows:
+            print(
+                "WINDOW  "
+                f"ws={window.get('workspace')}  {window.get('app_name')}  |  {window.get('title')}  "
+                f"|  {shlex.join(window.get('launch') or [])}"
+            )
+        for background in backgrounds:
+            print(
+                "BACKGROUND  "
+                f"{background.get('name')}  |  {background.get('cmd_display')}  "
+                f"| autostart={background.get('autostart')}"
+            )
+        return stats
+
+    # Сначала поднимаем фоновые процессы (tg-ws-proxy и т.п.), чтобы они
+    # успели запуститься раньше клиентских окон (Telegram и др.).
+    for background in backgrounds:
+        launch = background.get("launch") or []
+        if process_running(launch):
+            stats["background_skipped"] += 1
+            log(f"restore: background already running: {background.get('name')}")
+            continue
+        log(f"restore: launch background {background.get('name')}: {shlex.join(launch)}")
+        if spawn_detached(launch):
+            stats["background_started"] += 1
+        else:
+            stats["background_skipped"] += 1
+        time.sleep(0.2)
+
+    # Даём фоновым процессам время подняться, затем заново смотрим открытые окна.
+    if stats["background_started"]:
+        time.sleep(0.8)
+    current = get_clients()
+    available: dict[str, int] = {}
+    for client in current:
+        for cls in {
+            str(value).lower()
+            for value in (client.get("class"), client.get("initialClass"))
+            if value
+        }:
+            available[cls] = available.get(cls, 0) + 1
+
+    for window in launch_order:
+        classes = _window_classes(window)
+        already = any(available.get(cls, 0) > 0 for cls in classes)
+        if already:
+            for cls in classes:
+                if available.get(cls, 0) > 0:
+                    available[cls] -= 1
+                    break
+            stats["windows_skipped"] += 1
+            log(f"restore: already open: {window.get('class')} — {window.get('title')}")
+            continue
+
+        launch = window.get("launch") or []
+        if not launch:
+            stats["windows_skipped"] += 1
+            continue
+
+        rules: dict[str, Any] = {}
+        workspace = window.get("workspace")
+        if workspace:
+            rules["workspace"] = str(workspace)
+        if window.get("floating"):
+            rules["float"] = True
+            size = window.get("size") or [0, 0]
+            at = window.get("at") or [0, 0]
+            if size and size[0] > 0 and size[1] > 0:
+                rules["size"] = f"{size[0]} {size[1]}"
+            if at and at[0] >= 0 and at[1] >= 0:
+                rules["move"] = f"{at[0]} {at[1]}"
+
+        log(f"restore: launch {window.get('app_name')} on ws {workspace}: {shlex.join(launch)}")
+        if hypr_exec(launch, rules):
+            stats["windows_started"] += 1
+        else:
+            stats["windows_skipped"] += 1
+        # Клиенту Steam нужно время, чтобы поднять IPC и принять steam://...
+        time.sleep(1.5 if _is_steam_client_window(window) else 0.35)
+
+    if stats["windows_started"]:
+        time.sleep(2.2)
+    place_windows(snapshot, selected)
+    return stats
+
+
+def place_windows(snapshot: dict[str, Any], selected: set[int]) -> None:
+    """Расставляет уже открытые/запущенные окна по сохранённым рабочим столам."""
+    saved_windows = _selected_windows(snapshot, selected)
+    if not saved_windows:
+        return
+
+    current = get_clients()
+    used: set[str] = set()
+    lua_parts: list[str] = []
+
+    for saved in saved_windows:
+        candidates = [
+            c
+            for c in current
+            if isinstance(c, dict)
+            and c.get("address")
+            and c["address"] not in used
+            and _window_matches(c, saved)
+        ]
+        if not candidates:
+            continue
+
+        exact = [
+            c for c in candidates
+            if str(c.get("title") or "").strip() == str(saved.get("title") or "").strip()
+        ]
+        chosen = exact[0] if exact else candidates[0]
+        address = str(chosen["address"])
+        used.add(address)
+
+        workspace = str(saved.get("workspace") or "")
+        code: list[str] = [
+            "local target = nil",
+            "for _, w in ipairs(hl.get_windows()) do",
+            f"  if w.address == {lua_quote(address)} then target = w break end",
+            "end",
+            "if target then",
+        ]
+        if workspace:
+            code.append(
+                "  pcall(function() hl.dispatch(hl.dsp.window.move({"
+                + f"workspace = {lua_quote(workspace)}, window = target"
+                + "})) end)"
+            )
+        if saved.get("floating"):
+            code.append(
+                "  pcall(function() hl.dispatch(hl.dsp.window.float({"
+                + "action = \"enable\", window = target"
+                + "})) end)"
+            )
+            size = saved.get("size") or [0, 0]
+            at = saved.get("at") or [0, 0]
+            if len(size) >= 2 and size[0] > 0 and size[1] > 0:
+                code.append(
+                    "  pcall(function() hl.dispatch(hl.dsp.window.resize({"
+                    + f"x = {int(size[0])}, y = {int(size[1])}, relative = false, window = target"
+                    + "})) end)"
+                )
+            if len(at) >= 2 and at[0] >= 0 and at[1] >= 0:
+                code.append(
+                    "  pcall(function() hl.dispatch(hl.dsp.window.move({"
+                    + f"x = {int(at[0])}, y = {int(at[1])}, relative = false, window = target"
+                    + "})) end)"
+                )
+        code.append("end")
+        lua_parts.append("\n".join(code))
+
+    for code in lua_parts:
+        if not hypr_eval_ok(code):
+            log("place_windows: failed for one window")
+
+
+def notify(title: str, body: str) -> None:
+    exe = shutil.which("notify-send")
+    if not exe:
+        return
+    try:
+        subprocess.Popen(
+            [exe, "-a", "Hyprland", title, body],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Диалог
+# ---------------------------------------------------------------------------
+
+def _unchecked_patterns() -> list[str]:
+    """Шаблоны приложений, которые по умолчанию БЕЗ галочки в диалоге."""
+    try:
+        text = UNCHECKED_FILE.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    return [
+        line.strip().lower()
+        for line in text.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+
+
+def _is_unchecked(names: list[str], patterns: list[str]) -> bool:
+    lookup = [str(name).lower() for name in names if name]
+    return any(pattern in name for pattern in patterns for name in lookup)
+
+
+def _dialog_rows(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
+    patterns = _unchecked_patterns()
+    rows: list[dict[str, Any]] = []
+    for index, window in enumerate(snapshot.get("windows") or []):
+        if not isinstance(window, dict):
+            continue
+        app = str(window.get("app_name") or window.get("class") or "Приложение")
+        rows.append(
+            {
+                "kind": "window",
+                "index": index,
+                "app": app,
+                "detail": str(window.get("title") or ""),
+                "workspace": str(window.get("workspace") or ""),
+                "checked": not _is_unchecked(
+                    [app, str(window.get("class") or "")], patterns
+                ),
+            }
+        )
+    offset = len(snapshot.get("windows") or [])
+    for index, background in enumerate(snapshot.get("background") or []):
+        if not isinstance(background, dict):
+            continue
+        note = "фон"
+        if background.get("autostart"):
+            note += " (автозапуск)"
+        rows.append(
+            {
+                "kind": "background",
+                "index": offset + index,
+                "app": str(background.get("name") or "Фоновый процесс"),
+                "detail": str(background.get("cmd_display") or ""),
+                "workspace": note,
+                "checked": not _is_unchecked(
+                    [str(background.get("name") or "")], patterns
+                ),
+            }
+        )
+    return rows
+
+
+def _parse_dialog_output(stdout: str, valid: set[int] | None = None) -> list[int]:
+    ids: set[int] = set()
+    for line in stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = [p.strip() for p in re.split(r"[\t|;]", line) if p.strip()]
+        if not parts:
+            continue
+        if parts[0].upper() in {"TRUE", "FALSE"}:
+            if parts[0].upper() == "FALSE":
+                continue
+            parts = parts[1:]
+        # zenity печатает все выбранные строки одной строкой, разделённой
+        # --separator ("0\t1\t3"), либо построчно — учитываем оба формата.
+        for part in parts:
+            if part.isdigit():
+                ids.add(int(part))
+    if valid is not None:
+        ids &= valid
+    return sorted(ids)
+
+
+def zenity_prompt(rows: list[dict[str, Any]], snapshot: dict[str, Any], timeout: int) -> list[int] | None:
+    exe = shutil.which("zenity")
+    if not exe:
+        return None
+    valid_ids = {row["index"] for row in rows}
+
+    args = [
+        exe,
+        "--list",
+        "--checklist",
+        "--title=Восстановление сессии",
+        f"--text=Снимок от {fmt_saved_at(snapshot.get('saved_at'))}.\n"
+        "Отметьте, что открыть после входа. Уже запущенные приложения будут пропущены.",
+        "--column=Открыть",
+        "--column=№",
+        "--column=Приложение",
+        "--column=Окно / процесс",
+        "--column=Рабочий стол",
+        "--separator=\t",
+        "--print-column=2",
+        "--ok-label=Восстановить",
+        "--cancel-label=Не восстанавливать",
+        "--width=980",
+        "--height=620",
+    ]
+    if timeout > 0:
+        args.append(f"--timeout={timeout}")
+    for row in rows:
+        args.extend(
+            [
+                "TRUE" if row.get("checked", True) else "FALSE",
+                str(row["index"]),
+                shorten(row["app"], 60),
+                shorten(row["detail"], 150),
+                shorten(row["workspace"], 30),
+            ]
+        )
+
+    try:
+        result = subprocess.run(args, capture_output=True, text=True)
+    except OSError as exc:
+        log(f"zenity failed: {exc}")
+        return None
+
+    if result.returncode != 0:
+        log(f"zenity returned {result.returncode}; no restore")
+        return []
+    parsed = _parse_dialog_output(result.stdout, valid_ids)
+    log(f"zenity selection: {parsed} (raw stdout: {result.stdout.strip()!r})")
+    return parsed
+
+
+def rofi_prompt(rows: list[dict[str, Any]], snapshot: dict[str, Any]) -> list[int]:
+    exe = shutil.which("rofi")
+    if not exe:
+        return []
+    valid_ids = {row["index"] for row in rows}
+    lines = [
+        f"{row['index']}\t{shorten(row['app'], 50)}\t{shorten(row['detail'], 100)}\t{shorten(row['workspace'], 24)}"
+        for row in rows
+    ]
+    args = [
+        exe,
+        "-dmenu",
+        "-multi-select",
+        "-i",
+        "-p",
+        "Восстановить сессию",
+        "-mesg",
+        f"Снимок от {fmt_saved_at(snapshot.get('saved_at'))}. Shift+Enter — выбрать, Enter — запустить.",
+    ]
+    try:
+        result = subprocess.run(args, input="\n".join(lines) + "\n", capture_output=True, text=True)
+    except OSError as exc:
+        log(f"rofi failed: {exc}")
+        return []
+    if result.returncode != 0:
+        return []
+    ids: set[int] = set()
+    for line in result.stdout.splitlines():
+        first = line.split("\t", 1)[0].strip()
+        if first.isdigit():
+            ids.add(int(first))
+    ids &= valid_ids
+    log(f"rofi selection: {sorted(ids)}")
+    return sorted(ids)
+
+
+def ask_restore(snapshot: dict[str, Any], timeout: int = DEFAULT_PROMPT_TIMEOUT) -> list[int]:
+    rows = _dialog_rows(snapshot)
+    if not rows:
+        return []
+    result = zenity_prompt(rows, snapshot, timeout)
+    if result is not None:
+        return result
+    return rofi_prompt(rows, snapshot)
+
+
+# ---------------------------------------------------------------------------
+# Команды
+# ---------------------------------------------------------------------------
+
+def cmd_watch(args: argparse.Namespace) -> int:
+    ensure_dirs()
+    lock_handle = open(WATCH_LOCK, "w")
+    try:
+        fcntl.flock(lock_handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        log("watcher: another watcher is already running")
+        return 0
+
+    stop = False
+
+    def handle_signal(signum: int, frame: Any) -> None:
+        nonlocal stop
+        stop = True
+
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        try:
+            signal.signal(sig, handle_signal)
+        except (ValueError, OSError):
+            pass
+
+    try:
+        WATCH_PID.write_text(str(os.getpid()), encoding="utf-8")
+        os.chmod(WATCH_PID, 0o600)
+    except OSError:
+        pass
+
+    log(f"watcher: started (pid {os.getpid()}, interval {args.interval}s)")
+    last_signature: str | None = None
+    try:
+        while not stop:
+            if not hyprland_socket_exists():
+                log("watcher: Hyprland instance is gone, stopping")
+                break
+            if not _pending_previous_snapshot():
+                snapshot = collect_snapshot()
+                signature = json.dumps(
+                    {
+                        "windows": snapshot.get("windows"),
+                        "background": snapshot.get("background"),
+                    },
+                    sort_keys=True,
+                    ensure_ascii=False,
+                )
+                if signature != last_signature:
+                    if save_snapshot(force=False):
+                        last_signature = signature
+            time.sleep(max(0.5, args.interval))
+    finally:
+        if _pending_previous_snapshot():
+            log("watcher: final save skipped (restore prompt not answered)")
+        else:
+            save_snapshot(force=False, final=True)
+        log("watcher: stopped")
+        try:
+            if WATCH_PID.read_text(encoding="utf-8").strip() == str(os.getpid()):
+                WATCH_PID.unlink(missing_ok=True)
+        except OSError:
+            pass
+        try:
+            fcntl.flock(lock_handle, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        lock_handle.close()
+    return 0
+
+
+def cmd_save(args: argparse.Namespace) -> int:
+    changed = save_snapshot(force=args.force, final=getattr(args, "final", False))
+    if changed:
+        print(f"Снимок сохранён: {SNAPSHOT_FILE}")
+    else:
+        print("Снимок не изменён (или сохранение отложено до ответа на вопрос).")
+    return 0
+
+
+def _stop_old_watcher() -> None:
+    """Останавливает watcher от предыдущего запуска Hyprland, если он остался."""
+    try:
+        pid = int(WATCH_PID.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return
+    if pid <= 1 or pid == os.getpid():
+        return
+    try:
+        argv = (Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0"))
+        joined = b" ".join(argv).decode("utf-8", "replace")
+    except OSError:
+        return
+    if "hypr-session" not in joined or "watch" not in joined:
+        return
+    try:
+        os.kill(pid, signal.SIGTERM)
+        log(f"watcher: stopped old instance pid {pid}")
+    except OSError:
+        return
+
+    for _ in range(30):
+        if not Path(f"/proc/{pid}").exists():
+            break
+        time.sleep(0.1)
+
+    # Дадим старому watcher освободить flock.
+    for _ in range(20):
+        try:
+            with open(WATCH_LOCK, "w") as fh:
+                try:
+                    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    fcntl.flock(fh, fcntl.LOCK_UN)
+                    return
+                except BlockingIOError:
+                    pass
+        except OSError:
+            return
+        time.sleep(0.1)
+
+
+def _spawn_watcher(interval: float) -> None:
+    _stop_old_watcher()
+    script = str(Path(__file__).resolve())
+    try:
+        subprocess.Popen(
+            [sys.executable, script, "watch", "--interval", str(interval)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            cwd=str(HOME),
+            env=os.environ.copy(),
+        )
+    except OSError as exc:
+        log(f"failed to start watcher: {exc}")
+
+
+def cmd_start(args: argparse.Namespace) -> int:
+    ensure_dirs()
+    start_lock = open(START_LOCK, "w")
+    try:
+        fcntl.flock(start_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        log("start: another start/prompt is already running")
+        return 0
+
+    try:
+        _spawn_watcher(args.interval)
+
+        snapshot = read_json(SNAPSHOT_FILE)
+        current_boot = boot_id()
+        if not isinstance(snapshot, dict):
+            log("start: no previous snapshot")
+            mark_prompted(current_boot)
+            return 0
+
+        snap_boot = snapshot.get("boot_id")
+        if snap_boot == current_boot:
+            # Тот же сеанс (например, перезапуск Hyprland) — не спрашиваем.
+            mark_prompted(current_boot)
+            return 0
+
+        if prompted_boot() == current_boot:
+            log("start: already prompted for this boot")
+            return 0
+
+        if not snapshot.get("windows") and not snapshot.get("background"):
+            log("start: previous snapshot is empty")
+            mark_prompted(current_boot)
+            return 0
+
+        if args.delay > 0:
+            time.sleep(args.delay)
+
+        # Перечитываем: watcher не должен был перезаписать снимок, пока нет ответа.
+        snapshot = read_json(SNAPSHOT_FILE)
+        if not isinstance(snapshot, dict) or snapshot.get("boot_id") == current_boot:
+            mark_prompted(current_boot)
+            return 0
+
+        try:
+            selected = ask_restore(snapshot, timeout=args.timeout)
+        except Exception as exc:  # диалог не должен блокировать сохранение навсегда
+            log(f"start: prompt failed: {exc}")
+            selected = []
+        mark_prompted(current_boot)
+
+        if not selected:
+            log("start: user chose not to restore")
+            return 0
+
+        stats = restore_snapshot(snapshot, set(selected))
+        log(f"start: restore finished {stats}")
+        parts = []
+        if stats["windows_started"]:
+            parts.append(f"окон: {stats['windows_started']}")
+        if stats["background_started"]:
+            parts.append(f"фоновых: {stats['background_started']}")
+        if parts:
+            notify("Сессия восстановлена", ", ".join(parts))
+        return 0
+    finally:
+        try:
+            fcntl.flock(start_lock, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        start_lock.close()
+
+
+def cmd_restore(args: argparse.Namespace) -> int:
+    snapshot = read_json(SNAPSHOT_FILE)
+    if not isinstance(snapshot, dict):
+        print("Снимок не найден.")
+        return 1
+
+    if args.all:
+        selected = set(range(len(snapshot.get("windows") or []))) | {
+            len(snapshot.get("windows") or []) + i
+            for i in range(len(snapshot.get("background") or []))
+        }
+    else:
+        selected = set(ask_restore(snapshot, timeout=args.timeout))
+    if not selected:
+        print("Ничего не выбрано.")
+        return 0
+
+    stats = restore_snapshot(snapshot, selected, dry_run=args.dry_run)
+    if args.dry_run:
+        return 0
+    print(
+        "Готово: "
+        f"окон запущено {stats['windows_started']}, пропущено {stats['windows_skipped']}; "
+        f"фоновых запущено {stats['background_started']}, пропущено {stats['background_skipped']}."
+    )
+    return 0
+
+
+def cmd_list(args: argparse.Namespace) -> int:
+    snapshot = collect_snapshot()
+    rows = _dialog_rows(snapshot)
+    if args.json:
+        print(json.dumps(snapshot, ensure_ascii=False, indent=2))
+        return 0
+    print(f"Снимок сейчас: {fmt_saved_at(snapshot.get('saved_at'))}")
+    print(f"Окон: {len(snapshot['windows'])}, фоновых: {len(snapshot['background'])}")
+    for row in rows:
+        print(
+            f"[{row['kind']:10}] {row['index']:>2}  "
+            f"{shorten(row['app'], 24):<24}  {shorten(row['workspace'], 20):<20}  "
+            f"{shorten(row['detail'], 100)}"
+        )
+    return 0
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    snapshot = read_json(SNAPSHOT_FILE)
+    print(f"Каталог состояния: {STATE_DIR}")
+    print(f"Текущая загрузка: {boot_id()}")
+    print(f"Отвечено на вопрос: {prompted_boot() or 'нет'}")
+    if isinstance(snapshot, dict):
+        print(f"Снимок: {fmt_saved_at(snapshot.get('saved_at'))} (boot {snapshot.get('boot_id')})")
+        print(f"  окон: {len(snapshot.get('windows') or [])}")
+        print(f"  фоновых: {len(snapshot.get('background') or [])}")
+    else:
+        print("Снимок: нет")
+
+    try:
+        with open(WATCH_LOCK, "w") as fh:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                print("Watcher: не запущен")
+                fcntl.flock(fh, fcntl.LOCK_UN)
+            except BlockingIOError:
+                print("Watcher: запущен")
+    except OSError:
+        pass
+    return 0
+
+
+def cmd_prompt(args: argparse.Namespace) -> int:
+    snapshot = read_json(SNAPSHOT_FILE)
+    if not isinstance(snapshot, dict):
+        print("Снимок не найден.")
+        return 1
+    selected = ask_restore(snapshot, timeout=args.timeout)
+    print("Выбрано: " + (", ".join(map(str, selected)) if selected else "ничего"))
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# main
+# ---------------------------------------------------------------------------
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="hypr-session", description="Сохранение/восстановление сессии Hyprland")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_save = sub.add_parser("save", help="сохранить снимок")
+    p_save.add_argument("--force", action="store_true", help="перезаписать даже ожидающий снимок")
+    p_save.add_argument("--final", action="store_true", help="финальное сохранение при выходе")
+    p_save.set_defaults(func=cmd_save)
+
+    p_watch = sub.add_parser("watch", help="периодически сохранять сессию")
+    p_watch.add_argument("--interval", type=float, default=DEFAULT_INTERVAL)
+    p_watch.set_defaults(func=cmd_watch)
+
+    p_start = sub.add_parser("start", help="запустить watcher и предложить восстановление")
+    p_start.add_argument("--delay", type=float, default=DEFAULT_DELAY)
+    p_start.add_argument("--interval", type=float, default=DEFAULT_INTERVAL)
+    p_start.add_argument("--timeout", type=int, default=DEFAULT_PROMPT_TIMEOUT)
+    p_start.set_defaults(func=cmd_start)
+
+    p_restore = sub.add_parser("restore", help="восстановить снимок")
+    p_restore.add_argument("--all", action="store_true", help="восстановить всё без вопроса")
+    p_restore.add_argument("--dry-run", action="store_true", help="только показать план")
+    p_restore.add_argument("--timeout", type=int, default=DEFAULT_PROMPT_TIMEOUT)
+    p_restore.set_defaults(func=cmd_restore)
+
+    p_list = sub.add_parser("list", help="показать текущий снимок")
+    p_list.add_argument("--json", action="store_true")
+    p_list.set_defaults(func=cmd_list)
+
+    p_status = sub.add_parser("status", help="состояние")
+    p_status.set_defaults(func=cmd_status)
+
+    p_prompt = sub.add_parser("prompt", help="только показать диалог")
+    p_prompt.add_argument("--timeout", type=int, default=30)
+    p_prompt.set_defaults(func=cmd_prompt)
+
+    return parser
+
+
+def main() -> int:
+    ensure_dirs()
+    parser = build_parser()
+    args = parser.parse_args()
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

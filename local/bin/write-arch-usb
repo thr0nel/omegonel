@@ -1,0 +1,64 @@
+#!/bin/sh
+# write-arch-usb — записать Arch Linux ISO на USB-флешку.
+#
+#   sudo write-arch-usb /path/to/archlinux.iso /dev/sdX [--yes]
+#
+# ВНИМАНИЕ: всё содержимое целевого устройства будет уничтожено.
+# Переменные: ARCH_ISO, ARCH_DEV — альтернатива аргументам.
+set -eu
+
+ISO=${1:-${ARCH_ISO:-}}
+DEV=${2:-${ARCH_DEV:-}}
+ASSUME_YES=0
+for arg in "$@"; do
+    case "$arg" in
+        --yes|-y) ASSUME_YES=1 ;;
+    esac
+done
+
+die() { echo "write-arch-usb: $*" >&2; exit 1; }
+
+if [ -z "$ISO" ] || [ -z "$DEV" ]; then
+    echo "Использование: sudo $0 /path/to/archlinux.iso /dev/sdX [--yes]" >&2
+    exit 2
+fi
+[ "$(id -u)" -eq 0 ] || die "нужен root: sudo $0 \"$ISO\" \"$DEV\""
+[ -f "$ISO" ] || die "ISO не найден: $ISO"
+[ -b "$DEV" ] || die "это не блочное устройство: $DEV"
+
+# Не даём случайно затереть диск, на котором смонтирован корень.
+ROOT_SRC=$(findmnt -n -o SOURCE / 2>/dev/null || true)
+if [ -n "$ROOT_SRC" ] && [ "${ROOT_SRC#"$DEV"}" != "$ROOT_SRC" ]; then
+    die "$DEV содержит корневую файловую систему — отказ"
+fi
+
+# И никакие разделы цели не должны быть смонтированы.
+if lsblk -nr -o MOUNTPOINTS "$DEV" 2>/dev/null | grep -qv '^$'; then
+    die "на $DEV есть смонтированные разделы — отмонтируйте их"
+fi
+
+echo "== target =="
+lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL,MODEL,TRAN "$DEV"
+
+if [ "$ASSUME_YES" -ne 1 ]; then
+    printf '\nВсё содержимое %s будет уничтожено. Продолжить? [yes/N] ' "$DEV"
+    read -r answer
+    [ "$answer" = "yes" ] || die "отменено"
+fi
+
+echo "== wiping signatures/partition table =="
+wipefs -a "$DEV"
+dd if=/dev/zero of="$DEV" bs=1M count=16 conv=fsync status=none
+
+echo "== writing ISO =="
+dd if="$ISO" of="$DEV" bs=8M conv=fsync status=progress
+sync
+
+echo "== re-reading partition table =="
+partprobe "$DEV" 2>/dev/null || true
+udevadm settle 2>/dev/null || true
+sleep 2
+
+echo "== result =="
+lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL,MODEL "$DEV"
+echo "== done =="

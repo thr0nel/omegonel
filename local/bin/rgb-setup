@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# rgb-setup — разовая настройка управления подсветкой через OpenRGB на Arch.
+# Подходит для плат с SMBus/RGB-контроллером (Gigabyte, ASUS, MSI и т.п.);
+# точный набор зон зависит от железа.
+#
+#   sudo rgb-setup
+#
+# Скрипт ставит openrgb/i2c-tools, включает i2c-dev, добавляет
+# acpi_enforce_resources=lax (с резервной копией grub) и собирает диагностику.
+set -euo pipefail
+
+if [[ ${EUID} -ne 0 ]]; then
+    echo "Запустите через sudo: sudo $0" >&2
+    exit 1
+fi
+
+USER_NAME="${SUDO_USER:-}"
+if [[ -z "$USER_NAME" || "$USER_NAME" == "root" ]]; then
+    USER_NAME="$(id -un)"
+fi
+USER_HOME="$(getent passwd "$USER_NAME" | cut -d: -f6)"
+USER_HOME="${USER_HOME:-$HOME}"
+
+echo "==> [1/4] Установка пакетов (openrgb, i2c-tools)"
+pacman -S --needed --noconfirm openrgb i2c-tools
+
+echo "==> [2/4] Модули ядра I2C/SMBus"
+# i2c-dev уже прописан пакетом openrgb: /usr/lib/modules-load.d/openrgb.conf
+if [[ ! -e /etc/modules-load.d/i2c-piix4.conf ]]; then
+    printf 'i2c-piix4\n' > /etc/modules-load.d/i2c-piix4.conf
+fi
+modprobe i2c-piix4 2>/dev/null || true
+modprobe i2c-dev 2>/dev/null || true
+
+echo "==> [3/4] Параметр ядра acpi_enforce_resources=lax"
+if [[ ! -f /etc/default/grub ]]; then
+    echo "    /etc/default/grub не найден — пропускаю (другой загрузчик?)"
+elif grep -q 'acpi_enforce_resources=lax' /etc/default/grub; then
+    echo "    уже присутствует — пропускаю"
+else
+    cp -n /etc/default/grub /etc/default/grub.bak-rgb
+    sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT="\(.*\)"$/GRUB_CMDLINE_LINUX_DEFAULT="\1 acpi_enforce_resources=lax"/' /etc/default/grub
+    if ! grep -q 'acpi_enforce_resources=lax' /etc/default/grub; then
+        echo "    ОШИБКА: не удалось отредактировать /etc/default/grub" >&2
+        exit 1
+    fi
+    if command -v grub-mkconfig >/dev/null 2>&1; then
+        grub-mkconfig -o /boot/grub/grub.cfg >/dev/null
+        echo "    добавлено, нужен перезапуск"
+    else
+        echo "    добавлено; выполните grub-mkconfig вручную"
+    fi
+fi
+
+echo "==> [4/4] Обновление udev (доступ к /dev/i2c-* без root)"
+udevadm control --reload-rules
+udevadm trigger --subsystem-match=i2c-dev 2>/dev/null || true
+udevadm settle 2>/dev/null || true
+
+# Диагностика: сохраняем список устройств, который видит OpenRGB.
+echo "==> Диагностика OpenRGB (до перезагрузки плата может ещё не определиться)"
+OUT="$USER_HOME/rgb-devices.txt"
+if openrgb --list-devices > "$OUT" 2>&1 || openrgb -l >> "$OUT" 2>&1; then
+    :
+fi
+chown "$USER_NAME:" "$OUT" 2>/dev/null || true
+sed 's/^/    /' "$OUT" 2>/dev/null || true
+
+echo
+echo "==> Готово. Перезагрузите компьютер (параметр ядра вступает в силу при загрузке)."
+echo "    Дальше: devicetheming zones && devicetheming calibrate"

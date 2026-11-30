@@ -1,0 +1,162 @@
+# Системная конфигурация
+
+Здесь — не только dotfiles, но и то, что обычно живёт вне `$HOME`: железо,
+ядро, загрузчик, монтирование, сервисы. Полные срезы старой машины лежат в
+`system/`; установщик их **не применяет** — это справочные файлы.
+
+## Целевое железо
+
+Сборка обновлена под **новую машину с AMD GPU**:
+
+| Компонент | Ожидание |
+|---|---|
+| CPU | AMD (поддерживается `amd-ucode`) |
+| GPU | AMD Radeon (`amdgpu`) |
+| Драйвер | `mesa`, `vulkan-radeon` (RADV), `libva-mesa-driver` |
+| 32-бит | `lib32-mesa`, `lib32-vulkan-radeon` — если включён `multilib` |
+| Прошивка | `linux-firmware`, `linux-firmware-amdgpu` |
+| Мониторы | генерируются в `~/.config/hypr/monitors.lua` |
+| Подсветка | опционально `--with-rgb` (OpenRGB) |
+
+Установщик определяет вендора сам:
+`gpu-common.sh` читает `DRIVER=` из sysfs (`amdgpu`, `nvidia`, `i915`, `xe`).
+
+### Проверка AMD
+
+```bash
+lspci -nnk | grep -A3 -E 'VGA|3D'
+ls /sys/class/drm/card*/device/driver
+omegonel gpu
+gpu-link
+glxinfo -B | grep -E 'OpenGL renderer|OpenGL version'
+vulkaninfo --summary | grep -E 'GPU|driverName'
+```
+
+Ожидаемо:
+
+```text
+OpenGL renderer string: AMD Radeon ... (radeonsi, ..., LLVM ...)
+GPU id ... (AMD Radeon ...): driverName = radv
+```
+
+## Старая машина (источник rice)
+
+| Компонент | Значение |
+|---|---|
+| CPU | AMD Ryzen 5 4500 (6 ядер / 12 потоков) |
+| GPU | NVIDIA GeForce RTX 3060 LHR (`GA106`) |
+| Драйвер | `nvidia-open-dkms` |
+| Монитор | `HDMI-A-1`, 1920×1080@60, scale 1 |
+| Ядро | `linux` 7.2.14 |
+| Загрузчик | GRUB, тема `CelesteGRUB` |
+
+На NVIDIA в конфиге был `cursor.no_hardware_cursors = true` — это осталось
+безвредным и для AMD. Секреты и машинные пути вынесены.
+
+## Мониторы
+
+`config/hypr/monitors.lua` — единственное место со списком мониторов.
+
+* По умолчанию в репозитории лежит универсальный вариант:
+  `output = ""`, `mode = "preferred"`, `position = "auto"`.
+* После первого входа выполните `omegonel monitors` — файл пересоберётся из
+  `hyprctl monitors -j` с реальными именами (`DP-1`, `HDMI-A-1`, …), режимами,
+  позициями и scale.
+* Старые `HDMI-A-1`/`DP-1` из прошлой машины в конфиг больше не зашиты.
+
+## Ядро и загрузчик
+
+Справочные срезы старой машины:
+
+* `system/kernel-cmdline.txt`;
+* `system/grub-default.txt`;
+* `system/fstab.txt`.
+
+Параметр `acpi_enforce_resources=lax` был нужен для SMBus/I2C и OpenRGB.
+На новом железе включайте его только если действительно управляете
+подсветкой через OpenRGB и понимаете риск.
+
+## Сервисы
+
+Установщик ставит пакеты, но **не включает** системные сервисы автоматически.
+После установки проверьте:
+
+```bash
+systemctl status NetworkManager
+systemctl status sddm        # или ваш display manager
+systemctl --user status pipewire wireplumber
+```
+
+Типовой набор:
+
+* `NetworkManager` + `nm-applet`;
+* `sddm` или другой DM;
+* `pipewire`, `pipewire-pulse`, `wireplumber`;
+* `bluetooth` (если нужен);
+* `fstrim.timer`.
+
+## Вход в систему
+
+* Сессия: **Hyprland (Wayland)**.
+* Автозапуск приложений — в `config/hypr/hyprland.lua`:
+  Waybar, Quickshell (`desktop`), nm-applet, cliphist, polkit, awww,
+  восстановление обоев, `tg-ws-proxy`, `hypr-session`, OpenRGB (если есть).
+* `uwsm` и `sddm` можно использовать, но конфиг от них не зависит.
+
+## Ввод
+
+* Клавиатура: `us,ru`, переключение `Alt+Shift` (`grp:alt_shift_toggle`).
+* Тачпад: `natural_scroll = false`, `tap_to_click = true`.
+* Мышь: `sensitivity = 0.5`.
+* Курсор: `Inscryption-Cursor`, если установлен; иначе `Adwaita`
+  (проверяется в `hyprland.lua`).
+
+## Сеть и прокси
+
+* `NetworkManager` + `nm-applet`.
+* `tg-ws-proxy` запускается из Hyprland через обёртку
+  `~/.local/bin/tg-ws-proxy`; секрет — в `secrets.env`.
+* `v2ray`, `warp-svc`, `zapret` — отдельные системные сервисы, в этот rice
+  не входят.
+
+## Печать
+
+Функция `pprint` в `.zshrc` рассчитана на принтер `Canon_G3010`. На новом
+железе замените имя принтера (`lpstat -p`) или удалите функцию — на работу
+райса она не влияет.
+
+## RGB и подсветка
+
+* `OpenRGB`, `i2c-tools` — опционально (`--with-rgb`).
+* `devicetheming` синхронизирует цвет LED с акцентом темы.
+* Калибровка из старой машины (`config/devicetheming/calibration.json`)
+  **не копируется по умолчанию**: она привязана к конкретной плате/кулеру.
+* На новой машине:
+
+  ```bash
+  devicetheming zones
+  devicetheming calibrate
+  ```
+
+## Пакеты
+
+* `packages/rice-deps.txt` — основной набор (AMD + Wayland);
+* `packages/rice-deps-multilib.txt` — 32-битные драйверы;
+* `packages/rice-deps-aur.txt` — AUR;
+* `packages/pacman-explicit.txt` — срез явно установленных пакетов;
+* `packages/pacman-foreign.txt` — AUR/foreign;
+* `packages/flatpak.txt` — Flatpak.
+
+Пересобрать срезы на своей машине:
+
+```bash
+./scripts/collect-system.sh
+```
+
+## Что не в git
+
+* обои и медиа (кроме `assets/wallpapers/AS03.png`);
+* Steam-библиотека, игры, Proton-префиксы;
+* `~/.ssh`, `~/.gnupg`, `.git-credentials`;
+* `secrets.env`;
+* кэши, логи, `__pycache__`.

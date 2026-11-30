@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Меню истории буфера обмена (cliphist + rofi).
+# Для записей-картинок показывает превью, а не "[[ binary data ... ]]".
+# Вызывается по Super+V (см. ~/.config/hypr/hyprland.lua).
+
+set -u
+
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/cliphist-rofi"
+THEME="$HOME/.config/rofi/clipboard.rasi"
+
+mkdir -p "$CACHE_DIR"
+# подчищаем превью, которые давно не открывались
+find "$CACHE_DIR" -maxdepth 1 -type f -atime +30 -delete 2>/dev/null
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/cliphist-rofi.XXXXXX") || exit 1
+trap 'rm -rf "$work"' EXIT
+
+cliphist list > "$work/list" || exit 0
+[ -s "$work/list" ] || exit 0
+
+# [[ binary data 1 MiB png 1603x962 ]]
+is_image() {
+    [[ $1 =~ ^\[\[[[:space:]]binary[[:space:]]data[[:space:]].*[[:space:]](png|jpe?g|gif|webp|bmp|tiff?|avif)[[:space:]][0-9]+x[0-9]+[[:space:]]\]\]$ ]]
+}
+
+image_dims() {
+    if [[ $1 =~ ([0-9]+x[0-9]+)[[:space:]]\]\]$ ]]; then
+        printf '%s' "${BASH_REMATCH[1]}"
+    fi
+}
+
+# thumb_for <id> <preview> — печатает путь к превью (если получилось)
+thumb_for() {
+    local id=$1 preview=$2 key thumb dec out
+    is_image "$preview" || return 0
+
+    key=$(printf '%s' "$preview" | md5sum | cut -d' ' -f1)
+    thumb="$CACHE_DIR/$key.png"
+    if [ ! -s "$thumb" ]; then
+        dec=$(mktemp "$work/dec.XXXXXX")
+        out=$(mktemp "$work/thumb.XXXXXX")
+        if cliphist decode "$id" > "$dec" 2>/dev/null &&
+            magick "${dec}[0]" -thumbnail '160x160>' -background none -strip "png:$out" 2>/dev/null; then
+            mv -f "$out" "$thumb"
+        fi
+        rm -f "$dec" "$out"
+    fi
+    [ -s "$thumb" ] && printf '%s\n' "$thumb"
+}
+export -f is_image image_dims thumb_for
+export CACHE_DIR work
+
+# Заранее и параллельно готовим превью для всех картинок в истории.
+running=0
+max_jobs=$(nproc 2>/dev/null || echo 4)
+while IFS=$'\t' read -r id preview; do
+    is_image "$preview" || continue
+    thumb_for "$id" "$preview" >/dev/null &
+    running=$((running + 1))
+    if [ "$running" -ge "$max_jobs" ]; then
+        wait -n
+        running=$((running - 1))
+    fi
+done < <(grep -a '\[\[ binary data' "$work/list")
+wait
+
+# Собираем список для rofi. Второй файл — id записей в том же порядке
+# (rofi -format i отдаёт индекс выбранной строки).
+: > "$work/items"
+: > "$work/ids"
+while IFS=$'\t' read -r id preview; do
+    if is_image "$preview"; then
+        dims=$(image_dims "$preview")
+        key=$(printf '%s' "$preview" | md5sum | cut -d' ' -f1)
+        thumb="$CACHE_DIR/$key.png"
+        label="Изображение${dims:+ $dims}"
+        if [ -s "$thumb" ]; then
+            printf '%s\0icon\x1f%s\n' "$label" "$thumb" >> "$work/items"
+        else
+            printf '%s\n' "$label" >> "$work/items"
+        fi
+    else
+        printf '%s\n' "$preview" >> "$work/items"
+    fi
+    printf '%s\n' "$id" >> "$work/ids"
+done < "$work/list"
+
+choice=$(rofi -dmenu -i -no-custom -p '' -show-icons \
+    -config "$THEME" -format i < "$work/items") || exit 0
+[ -n "$choice" ] || exit 0
+
+id=$(sed -n "$((choice + 1))p" "$work/ids")
+[ -n "$id" ] || exit 0
+
+cliphist decode "$id" | wl-copy

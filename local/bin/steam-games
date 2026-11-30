@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Запускает Steam и всё, что он породит (игры, Proton), в отдельном cgroup
+# games.slice. Благодаря этому давление на память и OOM-killer остаются
+# внутри слайса и не трогают сессию рабочего стола.
+set -u
+
+# Уже внутри games.slice — не создаём вложенный scope.
+if grep -q '/games\.slice/' /proc/self/cgroup 2>/dev/null; then
+    exec "$@"
+fi
+
+if ! command -v systemd-run >/dev/null 2>&1 \
+   || ! systemctl --user is-system-running >/dev/null 2>&1; then
+    exec "$@"
+fi
+
+exec systemd-run --user --scope --quiet --collect \
+    --slice=games.slice -- "$@"

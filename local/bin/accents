@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CONFIG="$HOME/.config/waybar/theme.jsonc"
+THEME="$HOME/.config/waybar/scripts/theme.py"
+
+case "${1:-toggle}" in
+    toggle|dual|single)
+        exec "$THEME" --accent-mode "${1:-toggle}" --reload
+        ;;
+    status)
+        mode="$(sed -nE 's/^[[:space:]]*"accent_mode"[[:space:]]*:[[:space:]]*"(dual|single)".*/\1/p' "$CONFIG" | head -n1)"
+        echo "${mode:-dual}"
+        ;;
+    *)
+        echo "Использование: accents [toggle|single|dual|status]" >&2
+        exit 1
+        ;;
+esac

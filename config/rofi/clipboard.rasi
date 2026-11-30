@@ -1,0 +1,25 @@
+@import "config.rasi"
+
+/* Clipboard history: крупные превью изображений */
+window {
+    width: 560px;
+    height: 600px;
+}
+
+listview {
+    lines: 7;
+    spacing: 6px;
+}
+
+element {
+    padding: 6px 12px;
+    spacing: 14px;
+}
+
+element-icon {
+    size: 56px;
+}
+
+element-text {
+    font: "Iosevka 11";
+}

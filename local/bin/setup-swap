@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# setup-swap — создать swap-файл и systemd-юнит для него.
+#
+#   sudo setup-swap [путь] [размер]
+#   sudo setup-swap /swapfile 8G
+#   sudo setup-swap /mnt/ssd/swapfile 16G
+#
+# Переменные: SWAPFILE, SIZE. По умолчанию: /swapfile, 8G.
+# Флаг --zswap-off дополнительно отключает zswap (полезно, если уже есть zram).
+set -euo pipefail
+
+SWAPFILE=${SWAPFILE:-/swapfile}
+SIZE=${SIZE:-8G}
+ZSWAP_OFF=0
+
+args=()
+for arg in "$@"; do
+    case "$arg" in
+        --zswap-off) ZSWAP_OFF=1 ;;
+        -h|--help)
+            sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+            exit 0
+            ;;
+        *) args+=("$arg") ;;
+    esac
+done
+if [[ ${#args[@]} -ge 1 ]]; then SWAPFILE=${args[0]}; fi
+if [[ ${#args[@]} -ge 2 ]]; then SIZE=${args[1]}; fi
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "Нужен root: sudo $0 [путь] [размер]" >&2
+    exit 1
+fi
+
+SWAPFILE=$(readlink -f "$SWAPFILE")
+PART_DIR=$(dirname "$SWAPFILE")
+UNIT_NAME=$(systemd-escape -p --suffix=swap "$SWAPFILE")
+UNIT="/etc/systemd/system/$UNIT_NAME"
+MOUNT_UNIT=$(systemd-escape -p --suffix=mount "$PART_DIR")
+
+echo "== 1. swap-файл $SWAPFILE ($SIZE) =="
+mkdir -p "$PART_DIR"
+if swapon --show=NAME --noheadings 2>/dev/null | sed 's/^[[:space:]]*//' | grep -qx "$SWAPFILE"; then
+    echo "уже активирован, пропускаю создание"
+else
+    if [ ! -f "$SWAPFILE" ]; then
+        echo "создаю файл..."
+        if ! fallocate -l "$SIZE" "$SWAPFILE" 2>/dev/null; then
+            echo "fallocate не сработал, использую dd"
+            rm -f "$SWAPFILE"
+            # 1G = 1024 МиБ; считаем количество мегабайт из размера вида 4G/512M.
+            case "$SIZE" in
+                *G|*g) count=$(( ${SIZE%[Gg]} * 1024 )) ;;
+                *M|*m) count=${SIZE%[Mm]} ;;
+                *)     count=8192 ;;
+            esac
+            dd if=/dev/zero of="$SWAPFILE" bs=1M count="$count" status=progress
+        fi
+    else
+        echo "файл уже существует, использую его"
+    fi
+    chmod 600 "$SWAPFILE"
+    mkswap "$SWAPFILE"
+fi
+
+echo
+echo "== 2. systemd-юнит =="
+cat > "$UNIT" <<EOF
+[Unit]
+Description=Swap file at $SWAPFILE
+RequiresMountsFor=$PART_DIR
+After=$MOUNT_UNIT
+Before=swap.target
+
+[Swap]
+What=$SWAPFILE
+# Ниже приоритет, чем у zram (100): сначала сжимаемый swap, диск — на перелив.
+Priority=10
+
+[Install]
+WantedBy=swap.target
+EOF
+systemctl daemon-reload
+systemctl enable --now "$UNIT_NAME"
+
+if [ "$ZSWAP_OFF" -eq 1 ]; then
+    echo
+    echo "== 3. отключаю zswap =="
+    if [ -w /sys/module/zswap/parameters/enabled ]; then
+        echo 0 > /sys/module/zswap/parameters/enabled || true
+        echo "runtime: $(cat /sys/module/zswap/parameters/enabled)"
+    fi
+    if [ -f /etc/default/grub ] && ! grep -q 'zswap\.enabled=0' /etc/default/grub; then
+        cp -n /etc/default/grub /etc/default/grub.bak-swap
+        sed -i -E 's/^(GRUB_CMDLINE_LINUX_DEFAULT=")([^"]*)"/\1\2 zswap.enabled=0"/' /etc/default/grub
+        echo "добавил zswap.enabled=0 в /etc/default/grub (нужен grub-mkconfig)"
+    fi
+fi
+
+echo
+echo "== 4. итог =="
+swapon --show
+systemctl is-active "$UNIT_NAME"
+
+echo
+echo "Готово. Проверьте: swapon --show; free -h"

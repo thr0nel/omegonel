@@ -1,0 +1,375 @@
+/* Иконки приложений на фоне номеров занятых столов.
+   Файл пересобирается скриптом scripts/workspace_apps.py */
+@import url("workspaces-apps.css");
+
+/* Все цвета бара — в theme.jsonc.
+   theme.css генерируется скриптом scripts/theme.py, вручную его не правят.
+   Пересобрать и применить: scripts/theme.py --reload */
+@import url("theme.css");
+
+/* ============================================================
+   ЭТАЛОН ВЫСОТ ТАБЛЕТОК
+   Все размеры, селекторы и замеры: ~/.config/waybar/PILL_HEIGHTS.md
+   Скриншот с разметкой:            ~/.config/waybar/pill-heights.png
+   Высота каждой верхнеуровневой таблетки зафиксирована: 28px.
+   Вложенный кружок активного рабочего стола: 24px.
+   Меняете padding/шрифт — сверяйтесь с PILL_HEIGHTS.md и перемеряйте.
+   ============================================================ */
+
+/* General */
+* {
+    font-family: "JetBrainsMono Nerd Font", "Symbols Nerd Font Mono", monospace;
+    font-size: 11px;
+    min-height: 0;
+}
+
+/* ============================================================
+   Рабочие столы (ext/workspaces)
+   Цвета таблетки активного стола — в theme.jsonc → colors.workspaces
+   ============================================================ */
+
+#workspaces {
+    padding: 0 4px;
+}
+
+#workspaces button {
+    padding: 0;
+    /* минимальные вертикальные отступы: кнопка не растягивается на всю высоту бара */
+    margin: 1px 3px;
+    border: none;
+    background-color: transparent;
+    box-shadow: none;
+}
+
+/* Таблетку делаем на label, иначе кнопка растягивается по высоте бара.
+   При активном столе min-width плавно растёт, и соседние столы
+   разъезжаются в стороны. */
+#workspaces button label {
+    min-width: 18px;
+    /* Вложенный кружок: 24px — на 4px меньше эталонных 28px,
+       потому что сидит внутри центральной таблетки (26px контента
+       минус 1px margin кнопки сверху и снизу). */
+    min-height: 24px;
+    border-radius: 99px;
+    background-color: transparent;
+    color: @bar_foreground;
+    font-size: 12px;
+    /* при уходе со стола таблетка быстро сжимается обратно в кружок */
+    transition: background-color 0.12s ease, color 0.12s ease,
+                min-width 0.18s ease, min-height 0.12s ease;
+}
+
+#workspaces button:hover label {
+    background-color: @workspaces_hover_bg;
+}
+
+/* Активный (текущий) рабочий стол — акцентная таблетка.
+   Она плавно растягивается, раздвигая соседние столы. */
+#workspaces button.active label {
+    background-color: @workspaces_active_bg;
+    background-image: none;
+    color: @workspaces_active_fg;
+    font-weight: bold;
+    min-width: 28px;
+    min-height: 24px;
+    text-shadow: none;
+    transition: background-color 0.2s ease, color 0.2s ease,
+                min-width 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+                min-height 0.2s ease;
+}
+
+/* Стол с окном, требующим внимания */
+#workspaces button.urgent label {
+    background-color: @workspaces_urgent_bg;
+    color: @workspaces_urgent_fg;
+}
+
+/* Пустой (не созданный) стол */
+#workspaces button.empty label {
+    color: @workspaces_empty_fg;
+}
+
+window#waybar {
+    min-height: 10px;
+    background-color: @bar_background;
+    color: @bar_foreground;
+}
+
+/* LEFT — единый индикатор нагрузки (scripts/sysinfo.sh)
+   В компактном режиме это маленькая таблетка с CPU или GPU
+   (что нагружено сильнее). ЛКМ / Super+Home — полная информация. */
+.modules-left {
+    background-color: transparent;
+    margin: 0;
+    padding: 0;
+}
+
+#custom-sysinfo {
+    border-radius: 99px;
+    margin: 3px 0 3px 6px;
+    /* Вертикальный padding убран, высота задана явно (эталон 28px) */
+    padding: 0 18px;
+    min-height: 28px;
+    font-size: 13px;
+    font-weight: 600;
+    transition: background-color 0.2s ease, color 0.2s ease,
+                border-color 0.2s ease;
+}
+
+/* Компактная таблетка: первый акцент для CPU, второй для GPU */
+#custom-sysinfo.compact-cpu {
+    background-color: @sysinfo_cpu_bg;
+    color: @sysinfo_cpu_fg;
+}
+
+#custom-sysinfo.compact-gpu {
+    background-color: @sysinfo_gpu_bg;
+    color: @sysinfo_gpu_fg;
+}
+
+/* Фиксированная ширина компактной таблетки, чтобы она не «дышала»
+   при смене процентов. 48px + горизонтальные padding'и (18px × 2)
+   дают те же 84px, что и максимальное значение «100%». */
+#custom-sysinfo.compact-cpu,
+#custom-sysinfo.compact-gpu {
+    min-width: 48px;
+}
+
+/* Полный режим: тёмное стекло с цветной рамкой источника */
+#custom-sysinfo.full-cpu,
+#custom-sysinfo.full-gpu {
+    background-color: @sysinfo_full_bg;
+    color: @sysinfo_full_fg;
+    border-radius: 12px;
+    /* 26px контента + 2px рамки (по 1px) = эталонные 28px */
+    padding: 0 14px;
+    min-height: 26px;
+}
+
+#custom-sysinfo.full-cpu {
+    border: 1px solid @sysinfo_cpu_border;
+}
+
+#custom-sysinfo.full-gpu {
+    border: 1px solid @sysinfo_gpu_border;
+}
+
+
+
+/* CENTER — тёмное стекло: полупрозрачная затемнённая пилюля,
+   чтобы она читалась и на светлых обоях. */
+.modules-center {
+    background-color: @center_bg;
+    border-radius: 99px;
+    margin: 3px 0;
+    /* 26px контента + 1px padding сверху/снизу = эталонные 28px.
+       Внутри остаётся 24px на кружок рабочего стола. */
+    padding: 1px 12px;
+    min-height: 26px;
+    /* Тонкий светлый кант «стекла»: box-shadow не меняет размеров,
+       поэтому эталонная высота 28px сохраняется. */
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.10);
+}
+
+.modules-center #custom-audio_toggle {
+    padding: 0 6px;
+    /* Иконка наушников/колонки — акцент обоев, как у уведомлений. */
+    color: @center_fg;
+}
+
+/* Кнопка уведомлений слева от рабочих столов */
+#custom-notifications {
+    padding: 0 7px 0 3px;
+    margin: 0 2px 0 0;
+    font-size: 13px;
+    color: @bar_foreground;
+    transition: color 0.15s ease, opacity 0.15s ease;
+}
+
+#custom-notifications.has {
+    color: @workspaces_active_bg;
+}
+
+#custom-notifications.paused {
+    color: @temperature_critical_fg;
+}
+
+#custom-notifications.empty {
+    opacity: 0.6;
+}
+
+#custom-notifications:hover {
+    opacity: 0.7;
+}
+
+/* RIGHT — три отдельные таблетки, как слева:
+   плеер, громкость и питание живут в своих пилюлях. */
+.modules-right {
+    background-color: transparent;
+    /* вертикальные отступы заданы у самих таблеток, иначе высота
+       контейнера складывается с ними и бар становится выше левого */
+    margin: 0 40px 0 0;
+    padding: 0;
+}
+.modules-right * {
+    font-size: 12px;
+}
+
+
+/* Module spacing + единый размер шрифта у всех элементов */
+#pulseaudio,
+#custom-mpris,
+#custom-power,
+#custom-audio_toggle {
+    font-size: 12px;
+    padding: 0 6px;
+    margin: 0 1px;
+}
+
+/* Общая форма таблеток справа — как у индикаторов слева */
+#custom-mpris,
+#pulseaudio,
+#custom-power {
+    border-radius: 99px;
+    margin: 3px 0;
+    /* Вертикальный padding убран, высота задана явно (эталон 28px) */
+    padding: 0 14px;
+    min-height: 28px;
+    font-size: 13px;
+    font-weight: 600;
+    transition: background-color 0.2s ease, color 0.2s ease,
+                opacity 0.15s ease;
+}
+
+/* Плеер: свёрнутый режим автора — первый акцент, развёрнутый с названием — второй. */
+#custom-mpris {
+    background-color: @mpris_bg;
+    color: @mpris_fg;
+}
+
+#custom-mpris.lavender {
+    background-color: @mpris_expanded_bg;
+    color: @mpris_expanded_fg;
+}
+
+/* Нет плеера — таблетка не занимает места */
+#custom-mpris.empty {
+    background-color: transparent;
+    padding: 0;
+    margin: 0;
+}
+
+/* Громкость — вторая акцентная таблетка */
+#pulseaudio {
+    background-color: @audio_bg;
+    color: @audio_fg;
+}
+
+/* Power — вторая акцентная таблетка.
+   Глиф питания шире своего символа и уезжает вправо, поэтому
+   компенсируем это несимметричными отступами. */
+#custom-power {
+    background-color: @power_bg;
+    color: @power_fg;
+    margin-right: 0;
+    padding: 0 15.5px 0 12.5px;
+}
+
+/* Clock — отдельная пилюля сразу справа от индикатора нагрузки.
+   До полудня — первый акцент, после — второй.
+   Класс am/pm приходит из scripts/clock_pill.py. */
+#custom-clock {
+    border-radius: 99px;
+    margin: 3px 0 3px 6px;
+    /* Вертикальный padding убран, высота задана явно (эталон 28px) */
+    padding: 0 14px;
+    min-height: 28px;
+    font-size: 13px;
+    font-weight: 600;
+    transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+#custom-clock.am {
+    background-color: @clock_am_bg;   /* 00:00–11:59 — первый акцент */
+    color: @clock_am_fg;
+}
+
+#custom-clock.pm {
+    background-color: @clock_pm_bg;   /* 12:00–23:59 — второй акцент */
+    color: @clock_pm_fg;
+}
+
+/* Lang — таблетка раскладки клавиатуры сразу справа от часов.
+   Класс eng/rus приходит из scripts/lang.py.
+   eng — первый акцент, rus — второй.
+   При Caps Lock текст просто становится заглавными (ENG/RUS):
+   размер, начертание и ширина таблетки не меняются (шрифт моноширинный,
+   поэтому ENG и eng занимают одинаковое место). */
+#custom-lang {
+    border-radius: 99px;
+    margin: 3px 0 3px 6px;
+    /* Вертикальный padding убран, высота задана явно (эталон 28px) */
+    padding: 0 14px;
+    min-height: 28px;
+    font-size: 13px;
+    font-weight: 600;
+    transition: background-color 0.2s ease, color 0.2s ease,
+                opacity 0.15s ease;
+}
+
+#custom-lang.eng {
+    background-color: @lang_eng_bg;
+    color: @lang_eng_fg;
+}
+
+#custom-lang.rus {
+    background-color: @lang_rus_bg;
+    color: @lang_rus_fg;
+}
+
+#custom-lang:hover {
+    opacity: 0.7;
+}
+
+/* Temperature */
+#temperature.critical {
+    color: @temperature_critical_fg;
+}
+
+/* Tooltip */
+tooltip {
+    background-color: @tooltip_bg;
+    color: @tooltip_fg;
+    font-weight: bold;
+    border: 1px solid @tooltip_border;
+    border-radius: 10px;
+}
+
+tooltip label {
+    color: @tooltip_fg;
+    font-size: 13px;
+    padding: 0;
+    margin: 0;
+}
+
+/* Interactive hover: только прозрачность, без изменения font-size,
+   иначе центральная плашка «дёргается» по ширине при наведении. */
+#pulseaudio,
+#custom-mpris,
+#custom-audio_toggle {
+    transition: opacity 0.15s ease;
+}
+
+#pulseaudio:hover,
+#custom-mpris:hover,
+#custom-audio_toggle:hover {
+    opacity: 0.7;
+}
+
+/* Плашка переключателя звука */
+#custom-audio_toggle {
+    font-size: 12px;
+    padding: 0 6px;
+    margin: 0 1px;
+}
+

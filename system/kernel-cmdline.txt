@@ -1,0 +1,1 @@
+BOOT_IMAGE=/vmlinuz-linux root=/dev/sdc2 rw loglevel=3 quiet acpi_enforce_resources=lax

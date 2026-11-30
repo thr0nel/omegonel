@@ -1,0 +1,104 @@
+{
+    // ЭТАЛОН РАЗМЕРОВ ТАБЛЕТОК (высоты, селекторы, как перемерить):
+    //   ~/.config/waybar/PILL_HEIGHTS.md
+    // Скриншот с разметкой: ~/.config/waybar/pill-heights.png
+    // Кратко: все верхнеуровневые таблетки 28px, кружок активного стола 24px.
+    // Меняете style.css — сверяйтесь с PILL_HEIGHTS.md.
+    "layer": "top",
+    "position": "top",
+    "exclusive": true,
+    "spacing": 10,
+    "reload_style_on_change": true,
+
+    "modules-left": ["custom/sysinfo", "custom/clock", "custom/lang"],
+    "modules-center": ["custom/notifications", "ext/workspaces", "custom/audio_toggle"],
+    "modules-right": ["custom/mpris", "pulseaudio", "custom/power"],
+
+    "custom/sysinfo": {
+        "exec": "~/.config/waybar/scripts/sysinfo.sh",
+        "return-type": "json",
+        "interval": 1,
+        "signal": 8,
+        "format": "{}",
+        "tooltip": false,
+        "on-click": "~/.config/waybar/scripts/sysinfo_toggle.sh",
+        "on-click-right": "~/.config/waybar/scripts/toggle-gammastep"
+    },
+
+    "custom/notifications": {
+        "exec": "~/.config/waybar/scripts/notifications.sh",
+        "return-type": "json",
+        "interval": 1,
+        "signal": 9,
+        "format": "{}",
+        "tooltip": false,
+        "on-click": "qs ipc -c desktop call notifications toggle",
+        "on-click-right": "qs ipc -c desktop call notifications clear"
+    },
+
+    "ext/workspaces": {
+        "format": "{name}",
+        "on-click": "activate",
+        "sort-by": "id"
+    },
+
+    "custom/clock": {
+        "exec": "~/.config/waybar/scripts/clock_pill.py",
+        "return-type": "json",
+        "interval": 1,
+        "format": "{}",
+        "on-click": "qs ipc -c desktop call calendar toggle"
+    },
+
+    // Раскладка клавиатуры: таблетка eng/rus, ЛКМ переключает.
+    // Скрипт непрерывный — обновляется сразу при смене раскладки.
+    // При Caps Lock текст становится заглавными (ENG/RUS), размер не меняется.
+    // Поверх полноэкранных приложений таблетка на секунду вылетает сверху
+    // (Quickshell-оверлей ~/.config/quickshell/desktop/langoverlay).
+    "custom/lang": {
+        "exec": "~/.config/waybar/scripts/lang.py",
+        "return-type": "json",
+        "format": "{}",
+        "tooltip": false,
+        "on-click": "~/.config/waybar/scripts/lang.py toggle"
+    },
+
+    "custom/audio_toggle": {
+        "exec": "~/.config/waybar/toggle_audio.zsh",
+        "format": "{}",
+        "interval": 2,
+        "on-click": "~/.config/waybar/toggle_audio.zsh toggle",
+        "signal": 5,
+        "tooltip": false
+    },
+
+    "custom/mpris": {
+        "exec": "~/.config/waybar/scripts/mpris.sh",
+        "return-type": "json",
+        "format": "{}",
+        "tooltip": false,
+        "on-click": "~/.config/waybar/scripts/mpris_toggle.sh",
+        "on-click-middle": "playerctl play-pause",
+        "on-click-right": "playerctl play-pause",
+        "on-scroll-up": "playerctl next",
+        "on-scroll-down": "playerctl previous"
+    },
+
+    "pulseaudio": {
+        "format": "{icon}  {volume}%",
+        "format-muted": "Muted",
+        "format-icons": {
+            "default": ["", "", ""]
+        },
+        "tooltip": false,
+        "on-click": "",
+        "on-click-right": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
+    },
+
+    "custom/power": {
+        "format": "⏻",
+        "tooltip": false,
+        "on-click": "pgrep -x wlogout >/dev/null || wlogout -b 1 -c 20 -r 20 -m 80"
+    }
+}
+

@@ -1,0 +1,97 @@
+# Кастомные команды
+
+Все пользовательские команды лежат в `local/bin/` и устанавливаются в
+`~/.local/bin`. Часть служебных скриптов живёт внутри конфигов и вызывается
+Hyprland/Waybar/Quickshell автоматически.
+
+> Сборка ориентирована на **AMD GPU (amdgpu + Mesa/RADV)**, но команды
+> `gpu-*` определяют вендора и работают также с NVIDIA и Intel.
+
+## Главная команда
+
+```bash
+omegonel install [флаги]   # установка/переустановка
+omegonel update            # git pull + конфиги
+omegonel backup            # живые конфиги → репозиторий
+omegonel diff              # отличия системы от репозитория
+omegonel doctor            # диагностика
+omegonel monitors          # пересобрать monitors.lua
+omegonel session ...       # восстановление окон
+omegonel theme ...         # тема под обои / статичная
+omegonel accents ...       # один/два акцента
+omegonel keys              # кейбинды
+omegonel commands          # этот файл
+omegonel gpu               # информация о GPU
+omegonel restart           # перезапустить Waybar/Quickshell
+omegonel uninstall         # восстановить конфиги из резервной копии
+omegonel path | edit       # репозиторий
+```
+
+## Рабочий стол и тема
+
+| Команда | Что делает |
+|---|---|
+| `accents toggle\|single\|dual\|status` | режим акцентов темы (один цвет или два) |
+| `theming on\|off\|toggle\|status` | тема «под обои» / статичная |
+| `devicetheming on\|off\|status\|restore` | подсветка платы/кулера/GPU через OpenRGB |
+| `devicetheming zones` | список устройств и зон OpenRGB |
+| `devicetheming calibrate` | калибровка white point для своего железа |
+| `screenshot-area` | скриншот области без курсора → буфер (`Print`) |
+| `cliphist-rofi` | история буфера с превью картинок (`Super+V`) |
+| `tty-clock` | обёртка над `tty-clock` с флагами rice |
+
+## GPU и диагностика
+
+| Команда | Что делает |
+|---|---|
+| `gpu-info.sh` (`omegonel gpu`) | вендор, модель, загрузка, температура, VRAM, PCIe |
+| `gpu-link` | проверка ширины PCIe-линка (x16/x8/x4) |
+| `gpu-watch` | watcher журнала ядра: amdgpu/NVIDIA ошибки + снимок в `~/gpu-hangs/` |
+| `gpu-crash-report` | отчёт по предыдущему загружению (AMD GPU reset / NVIDIA Xid) |
+| `upgrade-kernel` | обновление ядра и GPU-драйверов (AMD/NVIDIA) |
+| `rgb-setup` | разовая настройка I2C/SMBus и OpenRGB (root) |
+| `setup-swap` | swap-файл + systemd-юнит (root) |
+| `write-arch-usb ISO /dev/sdX`, `verify-arch-usb ISO /dev/sdX` | запись/проверка Arch ISO на USB (root) |
+
+## Сессия и Steam
+
+| Команда | Что делает |
+|---|---|
+| `hypr-session start\|watch\|save\|list\|restore\|status` | снимок окон и фоновых процессов |
+| `steam-games` | запуск Steam/игр в отдельном `games.slice` |
+| `steam-games-apply` | обёртка ярлыков Steam (SLSsteam) |
+
+## Терминал и сеть
+
+| Команда | Что делает |
+|---|---|
+| `fastfetch` | fastfetch с PNG-иконкой (sixel/kitty) |
+| `fasticon путь.png` | заменить иконку fastfetch |
+| `tg-ws-proxy` | запуск `tg-ws-proxy-cli` с секретом из `secrets.env` |
+| `warpdef onlyyt\|normal\|status` | режимы Cloudflare WARP |
+| `laptop` | SSH к ноутбуку (обязателен `LAPTOP_HOST`, опционально `LAPTOP_USER`/`LAPTOP_KEY`) |
+| `accela` | запуск ACCELA AppImage |
+
+## Служебные скрипты в конфигах
+
+* `config/hypr/scripts/` — `smart-close.sh`, `opacity.sh`, `togglefloat.sh`,
+  `now-playing.sh`, `password-cursor.sh`;
+* `config/waybar/scripts/` — `sysinfo.sh`, `sysinfo_toggle.sh`,
+  `sysinfo_overlay.sh`, `gpu-common.sh`, `gpu_usage.sh`, `lang.py`,
+  `clock_pill.py`, `notifications.sh`, `mpris*.sh`, `theme.py`,
+  `theme_wallpaper_toggle.sh`, `toggle-gammastep`, `workspace_apps.py`;
+* `config/quickshell/hyprquickpaper/` — `cache.sh`, `commands.sh`,
+  `restore.sh`;
+* `scripts/` — обслуживание репозитория: `backup.sh`, `diff.sh`, `doctor.sh`,
+  `collect-system.sh`, `gen-monitors.sh`, `gpu-info.sh`.
+
+## Переменные окружения
+
+| Переменная | Где используется |
+|---|---|
+| `OMEGONEL_REPO` | путь к репозиторию для команды `omegonel` |
+| `LAPTOP_HOST`, `LAPTOP_USER`, `LAPTOP_KEY` | команда `laptop` |
+| `GPU_WATCH_DIR` | каталог отчётов `gpu-watch` (по умолчанию `~/gpu-hangs`) |
+| `DEVICETHEMING_CONFIG_DIR` | каталог калибровки подсветки |
+| `SWAPFILE`, `SIZE` | путь/размер swap в `setup-swap` |
+| `ARCH_ISO`, `ARCH_DEV` | ISO и устройство для `write-arch-usb` / `verify-arch-usb` |

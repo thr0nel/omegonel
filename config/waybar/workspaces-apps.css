@@ -1,0 +1,33 @@
+/* Сгенерировано ~/.config/waybar/scripts/workspace_apps.py — не редактировать вручную. */
+
+window#waybar.HDMI-A-1 #workspaces button:nth-child(1):not(.active):not(.empty):not(.urgent) label {
+    background-image: url("file:///home/thronel/.cache/waybar-ws-apps/telegram-4efd37b7bff0a75b.png");
+    background-size: 16px 16px;
+    background-position: center;
+    background-repeat: no-repeat;
+    text-shadow: 0 0 3px rgba(0, 0, 0, 1), 0 0 1px rgba(0, 0, 0, 1);
+}
+
+window#waybar.HDMI-A-1 #workspaces button:nth-child(2):not(.active):not(.empty):not(.urgent) label {
+    background-image: url("file:///home/thronel/.cache/waybar-ws-apps/kitty-f76ddf17470c6058.png");
+    background-size: 16px 16px;
+    background-position: center;
+    background-repeat: no-repeat;
+    text-shadow: 0 0 3px rgba(0, 0, 0, 1), 0 0 1px rgba(0, 0, 0, 1);
+}
+
+window#waybar.HDMI-A-1 #workspaces button:nth-child(3):not(.active):not(.empty):not(.urgent) label {
+    background-image: url("file:///home/thronel/.cache/waybar-ws-apps/firefox-7af2cb0afca07207.png");
+    background-size: 16px 16px;
+    background-position: center;
+    background-repeat: no-repeat;
+    text-shadow: 0 0 3px rgba(0, 0, 0, 1), 0 0 1px rgba(0, 0, 0, 1);
+}
+
+window#waybar.HDMI-A-1 #workspaces button:nth-child(4):not(.active):not(.empty):not(.urgent) label {
+    background-image: url("file:///home/thronel/.cache/waybar-ws-apps/steam-80082128310025f6.png");
+    background-size: 16px 16px;
+    background-position: center;
+    background-repeat: no-repeat;
+    text-shadow: 0 0 3px rgba(0, 0, 0, 1), 0 0 1px rgba(0, 0, 0, 1);
+}

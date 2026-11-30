@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -u
+SECRETS="${XDG_CONFIG_HOME:-$HOME/.config}/omegonel/secrets.env"
+if [[ -f "$SECRETS" ]]; then
+    TG_WS_PROXY_SECRET="$(sed -nE 's/^TG_WS_PROXY_SECRET=(.*)$/\1/p' "$SECRETS" | tail -n1)"
+    TG_WS_PROXY_PORT="$(sed -nE 's/^TG_WS_PROXY_PORT=(.*)$/\1/p' "$SECRETS" | tail -n1)"
+fi
+if [[ -z "${TG_WS_PROXY_SECRET:-}" ]]; then
+    notify-send -a tg-ws-proxy "tg-ws-proxy" "Не задан TG_WS_PROXY_SECRET в $SECRETS" 2>/dev/null || true
+    printf 'tg-ws-proxy: TG_WS_PROXY_SECRET не задан (%s)\n' "$SECRETS" >&2
+    exit 1
+fi
+exec tg-ws-proxy-cli --port "${TG_WS_PROXY_PORT:-8888}" --secret "$TG_WS_PROXY_SECRET"

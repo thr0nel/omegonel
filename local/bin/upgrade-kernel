@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# upgrade-kernel — обновить ядро и GPU-драйверы из репозитория Arch.
+# Вендор определяется автоматически: AMD (amdgpu), NVIDIA (nvidia-*), Intel.
+#
+#   sudo upgrade-kernel
+set -euo pipefail
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "Нужен root: sudo $0" >&2
+    exit 1
+fi
+
+have_pkg() { pacman -Qq "$1" >/dev/null 2>&1; }
+
+KERNEL_PKGS=(linux linux-headers)
+if [[ "$(uname -r)" == *-lts ]]; then
+    KERNEL_PKGS=(linux-lts linux-lts-headers)
+fi
+GPU_PKGS=()
+
+if have_pkg nvidia-open-dkms || have_pkg nvidia-dkms || have_pkg nvidia; then
+    if have_pkg nvidia-open-dkms; then GPU_PKGS+=(nvidia-open-dkms); fi
+    if have_pkg nvidia-dkms; then GPU_PKGS+=(nvidia-dkms); fi
+    if have_pkg nvidia; then GPU_PKGS+=(nvidia); fi
+    if have_pkg nvidia-utils; then GPU_PKGS+=(nvidia-utils); fi
+    if have_pkg lib32-nvidia-utils; then GPU_PKGS+=(lib32-nvidia-utils); fi
+fi
+
+echo "== обновляю базу пакетов и систему =="
+pacman -Syu --noconfirm
+
+echo
+echo "== установленное ядро и GPU =="
+pacman -Q "${KERNEL_PKGS[@]}" 2>/dev/null || true
+if [ ${#GPU_PKGS[@]} -gt 0 ]; then
+    pacman -Q "${GPU_PKGS[@]}" 2>/dev/null || true
+fi
+
+echo
+echo "== обновляю ядро =="
+pacman -S --noconfirm --needed "${KERNEL_PKGS[@]}"
+
+if [ ${#GPU_PKGS[@]} -gt 0 ]; then
+    echo
+    echo "== обновляю NVIDIA-драйвер =="
+    pacman -S --noconfirm --needed "${GPU_PKGS[@]}"
+    if command -v dkms >/dev/null 2>&1; then
+        echo
+        echo "== статус DKMS =="
+        dkms status || true
+    fi
+else
+    echo
+    echo "== AMD/Intel: отдельный драйвер ядра не нужен (amdgpu/i915 в ядре) =="
+    echo "   Mesa/Vulkan обновляются обычным pacman -Syu."
+fi
+
+echo
+echo "== ядро в /boot =="
+ls -l /boot/vmlinuz-* 2>/dev/null || true
+echo
+echo "Готово. Перезагрузитесь, чтобы загрузиться в новое ядро."

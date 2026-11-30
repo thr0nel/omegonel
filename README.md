@@ -1,0 +1,281 @@
+# Ωonel
+
+Персональный rice для **Arch Linux + Hyprland (Wayland)**: Waybar, Quickshell,
+тема «под обои», восстановление окон после перезагрузки, кастомные команды и
+установщик в стиле caelestia/end-4.
+
+Сборка обновлена и подготовлена для **нового железа с AMD GPU**
+(`amdgpu` + Mesa/RADV), но установщик сам определяет AMD/NVIDIA/Intel и
+подбирает драйверы.
+
+![Пример настройки райса](Rice.png)
+
+## Что внутри
+
+| Компонент | Что настроено |
+|---|---|
+| **Hyprland** | Lua-конфиг, мониторы, правила окон, анимации, автозапуск |
+| **Waybar** | 7 «таблеток» по 28 px: нагрузка CPU/GPU, часы, раскладка, уведомления, рабочие столы, плеер, громкость, питание |
+| **Quickshell** | Единый `desktop`: уведомления и история, OSD громкости, календарь, таблетки нагрузки/раскладки + выбор обоев (картинки и видео) |
+| **Тема** | Единый `theme.jsonc` → Waybar, foot, kitty, starship, cava, fastfetch, dunst, Neovim, подсветка железа |
+| **Сессия** | `hypr-session`: watcher, снимок окон и фоновых процессов, вопрос при входе и восстановление после ребута |
+| **Терминалы** | kitty и foot |
+| **GPU** | AMD amdgpu (по умолчанию), NVIDIA/Intel — автоопределение; мониторинг, PCIe-линк, watcher ошибок |
+| **Прочее** | rofi, dunst, wlogout, btop, cava, yazi, neovim (LazyVim), zsh + starship |
+
+## Быстрая установка
+
+```bash
+# 1. Зависимости установщика
+sudo pacman -S --needed git rsync base-devel
+
+# 2. Клонировать репозиторий
+git clone https://github.com/mrdemonok486-max/omegonel.git ~/storage/omegonel
+
+# 3. Запустить интерактивный установщик
+cd ~/storage/omegonel
+./install.sh
+```
+
+Установщик:
+
+* показывает сводку системы и сам определяет GPU (AMD/NVIDIA/Intel);
+* предлагает поставить `gum` для красивого TUI;
+* ставит официальные пакеты, драйверы под вашу видеокарту и AUR-пакеты;
+* делает резервную копию старых конфигов в `~/.config-backups/omegonel-ДАТА/`;
+* копирует конфиги, `.zshrc` и **все кастомные команды** в `~/.local/bin`;
+* подставляет ваш `$HOME` вместо `/home/thronel`;
+* выносит секреты в `~/.config/omegonel/secrets.env` (chmod 600);
+* генерирует `~/.config/hypr/monitors.lua` под ваши мониторы;
+* ставит обои `AS03.png` и пересобирает тему.
+
+Флаги:
+
+```bash
+./install.sh --no-packages   # только конфиги
+./install.sh --yes           # без вопросов
+./install.sh --dry-run       # посмотреть план
+./install.sh --update        # после git pull, без пакетов
+./install.sh --with-rgb      # OpenRGB + калибровка подсветки
+./install.sh --uninstall     # восстановить из резервной копии
+```
+
+## AMD GPU
+
+Сборка рассчитана на `amdgpu` + Mesa/RADV и ставит:
+
+* `mesa`, `mesa-utils`, `vulkan-radeon`, `libva-mesa-driver`,
+  `xf86-video-amdgpu`;
+* `lib32-mesa`, `lib32-vulkan-radeon`, `lib32-libva-mesa-driver` — если
+  включён `[multilib]` (Steam/Proton);
+* `linux-firmware-amdgpu`, `amd-ucode`;
+* `nvtop` для мониторинга.
+
+Проверка:
+
+```bash
+omegonel gpu
+gpu-link
+glxinfo -B | grep -E 'OpenGL renderer|OpenGL version'
+vulkaninfo --summary | grep -E 'GPU|driverName'
+```
+
+Ожидаемо: `AMD Radeon ... (radeonsi, ...)` и драйвер `RADV`.
+
+Мониторы на новом железе пересобираются одной командой:
+
+```bash
+omegonel monitors
+```
+
+## После установки
+
+1. Заполните секреты:
+
+   ```bash
+   $EDITOR ~/.config/omegonel/secrets.env
+   ```
+
+2. Перезайдите в Hyprland (или `hyprctl reload`).
+3. Проверьте систему:
+
+   ```bash
+   omegonel doctor
+   ```
+
+4. Посмотрите кейбинды и команды:
+
+   ```bash
+   omegonel keys
+   omegonel commands
+   ```
+
+## Команда `omegonel`
+
+```bash
+omegonel install [флаги]        # установить/переустановить
+omegonel update                 # git pull + конфиги
+omegonel backup                 # сохранить живые конфиги в репозиторий
+omegonel diff                   # отличия репозитория от системы
+omegonel doctor                 # диагностика (GPU, пакеты, конфиги)
+omegonel monitors               # пересобрать monitors.lua
+omegonel session status         # состояние восстановления сессии
+omegonel theme on|off|toggle    # тема под обои / статичная
+omegonel accents toggle         # один/два акцента
+omegonel gpu                    # информация о GPU
+omegonel restart                # перезапустить Waybar/Quickshell
+omegonel keys                   # таблица кейбиндов
+omegonel commands               # все кастомные команды
+omegonel uninstall              # восстановить конфиги из backup
+omegonel path | edit            # репозиторий
+```
+
+Полный список: [`docs/COMMANDS.md`](docs/COMMANDS.md).
+
+## Кейбинды (кратко)
+
+`Super` — основной модификатор.
+
+| Комбинация | Действие |
+|---|---|
+| `Super + Q` | терминал kitty |
+| `Super + B` | браузер Firefox |
+| `Super + E` | файловый менеджер yazi в kitty |
+| `Super + R` | rofi (drun/run/window) |
+| `Super + C` | закрыть окно (умно: SIGTERM → SIGKILL) |
+| `Super + F` | полноэкранный режим |
+| `Super + Space` | плавающее окно 70 % по центру |
+| `Super + V` | история буфера (cliphist + rofi) |
+| `Super + W` | выбор обоев (Quickshell) |
+| `Super + O` | прозрачность активного окна |
+| `Super + Tab` | hyprlock |
+| `Super + grave` | wlogout |
+| `Super + Shift + W` | вкл/выкл Waybar |
+| `Super + Home` | компактный/полный индикатор нагрузки |
+| `Super + 1…0` | рабочий стол 1…10 |
+| `Super + Shift + 1…0` | перенести окно на стол 1…10 |
+| `Super + колесо` | предыдущий/следующий существующий стол |
+| `Super + ЛКМ / ПКМ` | перетащить / изменить размер окна |
+| `Print` | скриншот области без курсора → буфер |
+| `XF86Audio*` | громкость, mute, play/next/prev |
+
+Полная таблица: [`docs/KEYBINDS.md`](docs/KEYBINDS.md).
+
+## Waybar
+
+Бар собран из отдельных «таблеток» высотой **28 px** (кружок активного стола —
+24 px). Слева: нагрузка CPU/GPU, часы, раскладка. В центре: уведомления,
+рабочие столы, переключатель звука. Справа: плеер, громкость, питание.
+
+* Конфиг: `config/waybar/config.jsonc`
+* Стили: `config/waybar/style.css`
+* Цвета: `config/waybar/theme.jsonc` → генерируется `theme.css`
+* GPU: `config/waybar/scripts/gpu-common.sh` (AMD sysfs, NVIDIA `nvidia-smi`,
+  Intel/nvtop)
+* Эталон размеров: [`config/waybar/PILL_HEIGHTS.md`](config/waybar/PILL_HEIGHTS.md)
+
+Подробно: [`docs/WAYBAR.md`](docs/WAYBAR.md).
+
+## Quickshell
+
+Один процесс `qs -c desktop` объединяет панель уведомлений с историей, OSD
+громкости, календарь по клику на часы, раскрытую таблетку нагрузки и
+переключатель раскладки. Выбор обоев — отдельный конфиг `hyprquickpaper`
+(`Super + W`): картинки ставит `awww`, видео — `mpvpaper`; последние обои
+восстанавливаются при входе.
+
+Подробно: [`docs/QUICKSHELL.md`](docs/QUICKSHELL.md).
+
+## Восстановление окон после ребута
+
+`hypr-session` каждые 3 секунды сохраняет снимок окон (класс, заголовок, стол,
+геометрия, команда запуска) и фоновых процессов. При следующем входе
+показывает список «что открыть» (zenity или rofi) и расставляет окна по рабочим
+столам.
+
+```bash
+hypr-session status     # состояние watcher и снимка
+hypr-session save       # сохранить сейчас
+hypr-session list       # что попадёт в снимок
+hypr-session restore    # восстановить вручную
+```
+
+Снимок: `~/.local/state/hypr-session-restore/snapshot.json`.
+Настройки: `~/.config/hypr-session-restore/`.
+
+Подробно: [`docs/SESSION-RESTORE.md`](docs/SESSION-RESTORE.md).
+
+## Тема
+
+Один источник цветов — `config/waybar/theme.jsonc`. Скрипт
+`config/waybar/scripts/theme.py` собирает из него:
+
+* `waybar/theme.css`
+* `foot/theme.ini` и `kitty/theme.conf`
+* палитру `starship.toml`
+* градиент `cava`
+* `fastfetch/config.jsonc`
+* акценты `dunst`
+* цвета Quickshell и Neovim
+
+Режим «под обои» (`"wallpaper": { "enabled": true }`) берёт акценты из текущих
+обоев. Переключение:
+
+```bash
+theming on|off|toggle|status
+accents toggle|single|dual|status
+devicetheming on|off|status|restore   # подсветка платы/кулера/GPU
+```
+
+Подробно: [`docs/THEMING.md`](docs/THEMING.md).
+
+## Структура репозитория
+
+```
+omegonel/
+├── install.sh              # интерактивный установщик (gum/fallback)
+├── bin/omegonel            # удобная команда
+├── config/                 # копия ~/.config (только нужные каталоги)
+├── home/.zshrc             # zsh без секретов
+├── local/bin/              # ВСЕ кастомные команды
+├── packages/               # пакеты: основные, multilib, AUR, flatpak
+├── system/                 # железо, ядро, fstab, systemd, версии
+├── docs/                   # INSTALL, KEYBINDS, COMMANDS, SYSTEM, ...
+└── scripts/                # backup / diff / doctor / gen-monitors / gpu-info
+```
+
+## Система
+
+Rice снят на старом железе:
+
+* Arch Linux, AMD Ryzen 5 4500
+* NVIDIA GeForce RTX 3060 (`nvidia-open-dkms`)
+* монитор 1920×1080
+
+Новая сборка подготовлена для **другого железа с AMD GPU**. Все
+машинно-зависимые вещи вынесены:
+
+* `hypr/monitors.lua` генерируется установщиком/`omegonel monitors`;
+* драйверы выбираются по вендору GPU;
+* `OpenRGB` и калибровка подсветки — только по флагу `--with-rgb`;
+* `system/fstab.txt`, `grub-default.txt`, `kernel-cmdline.txt` — справочные
+  срезы старой машины, установщик их не применяет.
+
+Подробности: [`docs/SYSTEM.md`](docs/SYSTEM.md),
+[`system/system-info.md`](system/system-info.md).
+
+## Полезные мелочи
+
+* `Super + Home` переключает компактную и полную таблетку нагрузки.
+* `Super + колесо` не заворачивает рабочие столы: на краю останавливается.
+* Waybar перезагружает CSS сам (`reload_style_on_change`).
+* Иконки приложений на номерах рабочих столов генерирует
+  `waybar/scripts/workspace_apps.py` из `.desktop`-файлов.
+* `omegonel backup` вырезает API-ключи и секрет прокси; перед коммитом
+  дополнительно проверяет репозиторий на утечки.
+* `gpu-watch` снимает отчёт при ошибках `amdgpu`/NVIDIA в журнале ядра.
+
+## Лицензия
+
+Конфиги и скрипты — личное использование. Сторонние темы и иконки принадлежат
+их авторам.

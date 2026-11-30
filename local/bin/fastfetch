@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# fastfetch — обёртка, которая рисует настоящую PNG-иконку в терминале.
+#
+# В foot картинка выводится через sixel (chafa --format sixels), в kitty —
+# через kitty graphics protocol (chafa --format kitty), а не символами.
+# Fastfetch при этом запускается с пустым ASCII-логотипом нужного размера —
+# он резервирует место слева, поэтому текст остаётся справа, как в обычном
+# fastfetch.
+#
+# Если терминал не foot/kitty, нет icon.png/chafa или явно задан свой
+# логотип (--logo, --logo-type, --file и т.п.) — вызывается обычный fastfetch.
+#
+# Иконку ставит: fasticon путь/к/картинке.png
+
+set -u
+
+REAL_FF="/usr/bin/fastfetch"
+ICON="$HOME/.config/fastfetch/icon.png"
+TEMPLATE="$HOME/.config/fastfetch/config.template.jsonc"
+
+overlay=1
+for arg in "$@"; do
+    case "$arg" in
+        -h|--help|-v|--version|--version-raw|--list|--list-*|--print|--print-*|--gen-config)
+            overlay=0 ;;
+        -j|--json|--json=*|--format=json|--format|json)
+            overlay=0 ;;
+        -l|--logo|--logo=*|--logo-type|--logo-type=*|--file|--file=*|--file-raw|--file-raw=*)
+            overlay=0 ;;
+        --data|--data=*|--data-raw|--data-raw=*|--raw|--raw=*|--sixel|--sixel=*)
+            overlay=0 ;;
+        --kitty|--kitty=*|--kitty-direct|--kitty-direct=*|--kitty-icat|--kitty-icat=*)
+            overlay=0 ;;
+        --iterm|--iterm=*|--chafa|--chafa=*)
+            overlay=0 ;;
+    esac
+done
+
+[[ -t 1 ]] || overlay=0
+[[ -f "$ICON" ]] || overlay=0
+# Формат растра зависит от терминала: foot — sixel, kitty — kitty protocol.
+CHAFA_FORMAT=""
+case "${TERM:-}" in
+    foot*)        CHAFA_FORMAT=sixels ;;
+    xterm-kitty*) CHAFA_FORMAT=kitty ;;
+esac
+[[ -n "$CHAFA_FORMAT" ]] || overlay=0
+command -v chafa >/dev/null 2>&1 || overlay=0
+
+if (( ! overlay )); then
+    exec "$REAL_FF" "$@"
+fi
+
+# Размер логотипа берём из шаблона, чтобы он совпадал с настройками
+# fastfetch (logo.width / logo.height).
+WIDTH=$(sed -n 's/.*"width"[[:space:]]*:[[:space:]]*\([0-9]\+\).*/\1/p' "$TEMPLATE" | head -n1)
+HEIGHT=$(sed -n 's/.*"height"[[:space:]]*:[[:space:]]*\([0-9]\+\).*/\1/p' "$TEMPLATE" | head -n1)
+WIDTH=${WIDTH:-30}
+HEIGHT=${HEIGHT:-16}
+
+BLANK=$(mktemp "${TMPDIR:-/tmp}/fastfetch-blank.XXXXXX")
+trap 'rm -f "$BLANK"' EXIT INT TERM
+
+# Пустой логотип: WIDTH пробелов на HEIGHT строк. Fastfetch считает его
+# ширину и сдвигает текст вправо, а мы затем закрашиваем эту область
+# настоящей картинкой.
+for ((i = 0; i < HEIGHT; i++)); do
+    printf '%*s\n' "$WIDTH" ''
+done >"$BLANK"
+
+"$REAL_FF" --logo-type file-raw --logo "$BLANK" "$@"
+rc=$?
+
+if (( rc == 0 )); then
+    # Запоминаем позицию курсора, возвращаемся в левый верхний угол,
+    # рисуем картинку поверх пустого места и восстанавливаем курсор.
+    printf '\0337\033[H'
+    chafa --format "$CHAFA_FORMAT" --fg-only --size "${WIDTH}x${HEIGHT}" "$ICON" || true
+    printf '\0338'
+fi
+
+exit "$rc"

@@ -1,0 +1,12 @@
+[icon]
+prepend_dirs = [
+  { name = "HDD", text = "󱛟", fg = "yellow" },
+  { name = "SSD", text = "󱛟", fg = "yellow" },
+  { name = "hypr", text = "", fg = "yellow" },
+]
+
+[filetype]
+rules = [
+  { url = "**/HDD/", fg = "yellow" },
+  { url = "**/SSD/", fg = "yellow" },
+]

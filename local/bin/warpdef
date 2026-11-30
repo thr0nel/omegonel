@@ -1,0 +1,213 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SELF="$(readlink -f "$0")"
+PROG="$(basename "$SELF")"
+
+# ──────────────────────────────────────────────────────────────
+# Справка
+# ──────────────────────────────────────────────────────────────
+usage() {
+  cat <<EOF
+Использование: $PROG <команда> [опции]
+
+Утилита для переключения режимов работы Cloudflare WARP.
+
+Команды:
+  onlyyt        WARP только для YouTube (SOCKS5 + v2ray),
+                остальной трафик идёт напрямую.
+  normal        Обычный режим WARP — полный туннель.
+  status        Показать текущее состояние WARP, v2ray и nft-правил.
+
+Опции:
+  -h, --help    Показать эту справку и выйти.
+  -v, --version Показать версию и выйти.
+
+Примеры:
+  $PROG onlyyt         # включить режим «только YouTube»
+  $PROG normal         # включить полный туннель WARP
+  $PROG status         # посмотреть состояние
+
+Требования:
+  - Для команд «normal» и «onlyyt» нужны права root
+    (скрипт автоматически запросит sudo/pkexec).
+  - Команда «status» работает от обычного пользователя.
+
+Управление подключением (после включения режима):
+  warp-cli connect
+  warp-cli disconnect
+EOF
+}
+
+version() {
+  echo "$PROG 1.0.0"
+}
+
+# ──────────────────────────────────────────────────────────────
+# Разбор аргументов
+# ──────────────────────────────────────────────────────────────
+CMD=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+  -h | --help)
+    usage
+    exit 0
+    ;;
+  -v | --version)
+    version
+    exit 0
+    ;;
+  --)
+    shift
+    break
+    ;;
+  -*)
+    echo "Ошибка: неизвестная опция '$1'" >&2
+    echo "Попробуйте: $PROG --help" >&2
+    exit 1
+    ;;
+  *)
+    if [ -z "$CMD" ]; then
+      CMD="$1"
+    else
+      echo "Ошибка: лишний аргумент '$1'" >&2
+      echo "Попробуйте: $PROG --help" >&2
+      exit 1
+    fi
+    shift
+    ;;
+  esac
+done
+
+if [ -z "$CMD" ]; then
+  usage >&2
+  exit 1
+fi
+
+# ──────────────────────────────────────────────────────────────
+# Проверка прав root для привилегированных команд
+# ──────────────────────────────────────────────────────────────
+case "$CMD" in
+normal | onlyyt)
+  if [ "$(id -u)" -ne 0 ]; then
+    if command -v sudo >/dev/null 2>&1; then
+      exec sudo -- "$SELF" "$CMD"
+    elif command -v pkexec >/dev/null 2>&1; then
+      exec pkexec "$SELF" "$CMD"
+    else
+      echo "Нужны права root. Запустите: sudo $SELF $*" >&2
+      exit 1
+    fi
+  fi
+  ;;
+status)
+  ;;
+*)
+  echo "Ошибка: неизвестная команда '$CMD'" >&2
+  echo "Попробуйте: $PROG --help" >&2
+  exit 1
+  ;;
+esac
+
+# ──────────────────────────────────────────────────────────────
+# Определение пользователя-вызывающего (для warp-cli)
+# ──────────────────────────────────────────────────────────────
+RUN_USER="${SUDO_USER:-}"
+if [ -z "$RUN_USER" ] && [ -n "${PKEXEC_UID:-}" ]; then
+  RUN_USER="$(id -un "$PKEXEC_UID" 2>/dev/null || true)"
+fi
+RUN_USER="${RUN_USER:-$(id -un)}"
+RUN_HOME="$(getent passwd "$RUN_USER" | cut -d: -f6)"
+[ -n "$RUN_HOME" ] || RUN_HOME="/home/$RUN_USER"
+RUN_UID="$(id -u "$RUN_USER" 2>/dev/null || echo 0)"
+
+warp() {
+  if [ "$(id -u)" -eq 0 ] && [ "$RUN_USER" != "root" ]; then
+    runuser -u "$RUN_USER" -- \
+      env HOME="$RUN_HOME" XDG_RUNTIME_DIR="/run/user/$RUN_UID" \
+      warp-cli "$@"
+  else
+    warp-cli "$@"
+  fi
+}
+
+wait_port() {
+  local port="$1" i
+  for i in $(seq 1 40); do
+    if ss -ltn 2>/dev/null | grep -q "127.0.0.1:$port"; then
+      return 0
+    fi
+    sleep 0.5
+  done
+  return 1
+}
+
+# ──────────────────────────────────────────────────────────────
+# Обработчики команд
+# ──────────────────────────────────────────────────────────────
+cmd_onlyyt() {
+  echo ">> WARP: режим «только YouTube»"
+  warp disconnect >/dev/null 2>&1 || true
+  warp mode proxy
+  warp connect
+
+  if ! wait_port 40000; then
+    echo "!! WARP SOCKS5 не поднялся на 127.0.0.1:40000" >&2
+    echo "   Проверьте: warp-cli status" >&2
+    exit 1
+  fi
+
+  systemctl enable --now v2ray
+  if ! wait_port 12345; then
+    echo "!! v2ray не слушает 127.0.0.1:12345" >&2
+    exit 1
+  fi
+
+  systemctl enable yt-warp-nft >/dev/null 2>&1 || true
+  systemctl restart yt-warp-nft
+  echo ">> Готово: YouTube идёт через WARP, остальной трафик — напрямую"
+}
+
+cmd_normal() {
+  echo ">> WARP: обычный режим (полный туннель)"
+  systemctl disable --now yt-warp-nft >/dev/null 2>&1 || true
+  systemctl disable --now v2ray >/dev/null 2>&1 || true
+  nft delete table inet yt_warp 2>/dev/null || true
+
+  warp disconnect >/dev/null 2>&1 || true
+  warp mode warp
+  warp connect
+  echo ">> Готово. Управление: warp-cli connect / warp-cli disconnect"
+}
+
+cmd_status() {
+  echo "WARP:"
+  warp status 2>&1 | sed 's/^/  /' || true
+
+  local mode_line
+  mode_line="$(warp settings list 2>/dev/null | grep -i 'Mode:' || true)"
+  echo "  $mode_line"
+
+  if printf '%s' "$mode_line" | grep -qi "WarpProxy" &&
+    systemctl is-active --quiet v2ray; then
+    echo "  Режим: только YouTube (proxy + v2ray)"
+  elif printf '%s' "$mode_line" | grep -qiE 'Mode: Warp[[:space:]]*$'; then
+    echo "  Режим: обычный WARP (полный туннель)"
+  fi
+
+  printf '  v2ray:        %s / %s\n' \
+    "$(systemctl is-enabled v2ray 2>&1)" \
+    "$(systemctl is-active v2ray 2>&1)"
+  printf '  yt-warp-nft:  %s / %s\n' \
+    "$(systemctl is-enabled yt-warp-nft 2>&1)" \
+    "$(systemctl is-active yt-warp-nft 2>&1)"
+}
+
+# ──────────────────────────────────────────────────────────────
+# Диспетчер команд
+# ──────────────────────────────────────────────────────────────
+case "$CMD" in
+onlyyt) cmd_onlyyt ;;
+normal) cmd_normal ;;
+status) cmd_status ;;
+esac

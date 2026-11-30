@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+# ============================================================================
+#  omegonel — управление rice
+# ============================================================================
+#  Одна команда для установки, обновления, резервных копий и диагностики.
+#  Репозиторий ищется в OMEGONEL_REPO, ~/.config/omegonel/repo.path,
+#  рядом со скриптом, затем в ~/storage/omegonel и ~/omegonel.
+# ============================================================================
+set -uo pipefail
+
+VERSION="2.0.0"
+
+die() { printf 'omegonel: %s\n' "$*" >&2; exit 1; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+find_repo() {
+    local candidate repo_file
+    repo_file="${XDG_CONFIG_HOME:-$HOME/.config}/omegonel/repo.path"
+    if [[ -n "${OMEGONEL_REPO:-}" ]]; then
+        printf '%s\n' "$OMEGONEL_REPO"
+        return 0
+    fi
+    if [[ -f "$repo_file" ]]; then
+        candidate="$(head -n1 "$repo_file" 2>/dev/null || true)"
+        if [[ -n "$candidate" && -f "$candidate/install.sh" ]]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    fi
+    candidate="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." 2>/dev/null && pwd || true)"
+    if [[ -n "$candidate" && -f "$candidate/install.sh" ]]; then
+        printf '%s\n' "$candidate"
+        return 0
+    fi
+    for candidate in "$HOME/storage/omegonel" "$HOME/SSD/omegonel" "$HOME/omegonel" "$HOME/.local/share/omegonel"; do
+        if [[ -f "$candidate/install.sh" ]]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+REPO="$(find_repo || true)"
+
+usage() {
+    cat <<'EOF'
+omegonel — rice Thr0nel / Ωonel
+
+Использование:
+  omegonel install [флаги]     Установить/переустановить (интерактивно).
+  omegonel update              git pull + обновить конфиги без пакетов.
+  omegonel backup              Сохранить живые конфиги обратно в репозиторий.
+  omegonel diff                Показать отличия системы от репозитория.
+  omegonel doctor              Проверить зависимости, конфиги, GPU и сервисы.
+  omegonel monitors            Пересобрать ~/.config/hypr/monitors.lua.
+  omegonel session <cmd>       Управление восстановлением окон.
+  omegonel theme <cmd>         Тема «под обои» / статичная.
+  omegonel accents <cmd>       Один или два акцента темы.
+  omegonel keys                Таблица кейбиндов.
+  omegonel commands            Все кастомные команды.
+  omegonel gpu                 Краткая информация о GPU (AMD/NVIDIA/Intel).
+  omegonel restart             Перезапустить Waybar и Quickshell.
+  omegonel uninstall           Убрать конфиги (с резервной копией).
+  omegonel path                Путь к репозиторию.
+  omegonel edit                Открыть репозиторий в $EDITOR.
+  omegonel version             Версия команды.
+
+Флаги установщика:
+  --yes, -y           без вопросов (пакеты + конфиги)
+  --no-packages       только конфиги
+  --dry-run, -n       показать план, ничего не менять
+  --config-only       синоним --no-packages
+  --update            обновление: конфиги + тема, без пакетов
+  --with-rgb          скопировать OpenRGB/devicetheming калибровку
+  --force             синоним --yes: перезаписать без вопросов
+EOF
+}
+
+need_repo() {
+    [[ -n "$REPO" && -f "$REPO/install.sh" ]] || \
+        die "репозиторий omegonel не найден. Укажите OMEGONEL_REPO=/путь/к/omegonel"
+}
+
+run_install() {
+    need_repo
+    exec bash "$REPO/install.sh" "$@"
+}
+
+cmd="${1:-help}"
+shift || true
+
+case "$cmd" in
+    install|setup)
+        run_install "$@"
+        ;;
+    update)
+        need_repo
+        [[ -d "$REPO/.git" ]] || die "это не git-репозиторий: $REPO"
+        echo "==> git pull в $REPO"
+        git -C "$REPO" pull --ff-only || die "git pull не удался"
+        exec bash "$REPO/install.sh" --update --no-packages "$@"
+        ;;
+    backup)
+        need_repo
+        exec bash "$REPO/scripts/backup.sh" "$@"
+        ;;
+    diff)
+        need_repo
+        exec bash "$REPO/scripts/diff.sh" "$@"
+        ;;
+    doctor)
+        need_repo
+        exec bash "$REPO/scripts/doctor.sh" "$@"
+        ;;
+    monitors|display|displays)
+        need_repo
+        bash "$REPO/scripts/gen-monitors.sh" "$@"
+        if have hyprctl; then
+            hyprctl reload >/dev/null 2>&1 && echo "omegonel: Hyprland перезагружен" || \
+                echo "omegonel: monitors.lua обновлён; перезайдите или выполните hyprctl reload" >&2
+        fi
+        ;;
+    session)
+        have hypr-session || die "hypr-session не найден в PATH (переустановите: omegonel install)"
+        exec hypr-session "$@"
+        ;;
+    theme)
+        have theming || die "theming не найден в PATH (переустановите: omegonel install)"
+        exec theming "${@:-toggle}"
+        ;;
+    accents)
+        have accents || die "accents не найден в PATH (переустановите: omegonel install)"
+        exec accents "${@:-toggle}"
+        ;;
+    keys)
+        need_repo
+        [[ -f "$REPO/docs/KEYBINDS.md" ]] || die "docs/KEYBINDS.md не найден"
+        if have glow; then exec glow "$REPO/docs/KEYBINDS.md"; fi
+        exec less "$REPO/docs/KEYBINDS.md"
+        ;;
+    commands)
+        need_repo
+        [[ -f "$REPO/docs/COMMANDS.md" ]] || die "docs/COMMANDS.md не найден"
+        if have glow; then exec glow "$REPO/docs/COMMANDS.md"; fi
+        exec less "$REPO/docs/COMMANDS.md"
+        ;;
+    gpu)
+        need_repo
+        exec bash "$REPO/scripts/gpu-info.sh" "$@"
+        ;;
+    restart)
+        if have waybar; then
+            pkill -x waybar 2>/dev/null || true
+            (nohup waybar >/dev/null 2>&1 &) || true
+            echo "omegonel: waybar перезапущен"
+        fi
+        if have qs; then
+            qs kill -c desktop >/dev/null 2>&1 || true
+            (nohup qs -n -d -c desktop >/dev/null 2>&1 &) || true
+            echo "omegonel: quickshell (desktop) перезапущен"
+        fi
+        ;;
+    uninstall|remove)
+        run_install --uninstall "$@"
+        ;;
+    path)
+        need_repo
+        echo "$REPO"
+        ;;
+    edit)
+        need_repo
+        cd "$REPO" || die "не могу перейти в $REPO"
+        exec "${EDITOR:-nvim}" "$REPO"
+        ;;
+    version|--version|-v)
+        echo "omegonel $VERSION"
+        ;;
+    help|-h|--help)
+        usage
+        ;;
+    *)
+        usage
+        exit 2
+        ;;
+esac

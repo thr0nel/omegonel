@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+TMP="$(mktemp /tmp/shot-XXXXXX.png)"
+trap 'kill "${PID:-}" 2>/dev/null || true; hyprctl setcursor Inscryption-Cursor 24 >/dev/null 2>&1 || true; rm -f "$TMP"' EXIT
+
+# 1. На 30 мс ставим полностью прозрачный курсор и делаем чистый снимок
+hyprctl setcursor empty 1 >/dev/null 2>&1 || true
+sleep 0.03
+grim "$TMP"
+hyprctl setcursor Inscryption-Cursor 24 >/dev/null 2>&1 || true
+
+# 2. Замораживаем экран и сразу запускаем slurp (без белой пелены)
+hyprpicker -r -z >/dev/null 2>&1 &
+PID=$!
+sleep 0.05
+
+GEOM="$(slurp -b '#00000055' -c '#ffffffcc' -w 1)" || exit 0
+[ -z "$GEOM" ] && exit 0
+
+kill "$PID" 2>/dev/null || true
+unset PID
+
+# 3. Вырезаем область из чистого снимка без курсора
+XY="${GEOM%% *}"
+WH="${GEOM#* }"
+X="${XY%,*}"
+Y="${XY#*,}"
+
+magick "$TMP" -crop "${WH}+${X}+${Y}" +repage PNG:- | wl-copy

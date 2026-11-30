@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Собирает диагностику по предыдущему (упавшему) boot'у.
+# Запускать сразу после перезагрузки:  ~/gpu-crash-report.sh
+set -u
+
+OUT="$HOME/gpu-crash-report-$(date +%Y%m%d-%H%M%S).txt"
+
+{
+  echo "=== generated: $(date) ==="
+  echo "=== current boot ==="
+  journalctl --list-boots --no-pager | tail -4
+  echo
+  echo "=== PREVIOUS BOOT: kernel Xid / GPU / PCIe (первые 150 совпадений) ==="
+  journalctl -k -b -1 --no-pager -o short-precise 2>/dev/null \
+    | grep -E "Xid|fallen off the bus|NVRM|nvidia-modeset|nvidia-drm|AER|pcieport|Bus Error|hung task|blocked for more than|soft lockup|watchdog|Out of memory|oom-kill" \
+    | head -150
+  echo
+  echo "=== PREVIOUS BOOT: kernel Xid / GPU / PCIe (последние 250 совпадений) ==="
+  journalctl -k -b -1 --no-pager -o short-precise 2>/dev/null \
+    | grep -E "Xid|fallen off the bus|NVRM|nvidia-modeset|nvidia-drm|AER|pcieport|Bus Error|hung task|blocked for more than|soft lockup|watchdog|Out of memory|oom-kill" \
+    | tail -250
+  echo
+  echo "=== PREVIOUS BOOT: last 150 lines (any unit) ==="
+  journalctl -b -1 --no-pager -o short-precise 2>/dev/null | tail -150
+  echo
+  echo "=== PREVIOUS BOOT: errors/warnings ==="
+  journalctl -b -1 --no-pager -p warning -o short-precise 2>/dev/null | tail -200
+  echo
+  echo "=== CURRENT: nvidia-smi ==="
+  nvidia-smi -q 2>&1 | sed -n '1,120p'
+  echo
+  echo "=== CURRENT: PCIe link ==="
+  for f in current_link_speed current_link_width max_link_speed max_link_width; do
+    printf "%s: " "$f"; cat "/sys/bus/pci/devices/0000:01:00.0/$f" 2>/dev/null || echo n/a
+  done
+  echo
+  echo "=== CURRENT: temps / memory ==="
+  sensors 2>/dev/null
+  free -h
+  echo
+  echo "=== CURRENT: lspci ==="
+  lspci -nnk 2>/dev/null | grep -A3 -iE "vga|3d|display"
+  echo
+  echo "=== CURRENT: packages ==="
+  pacman -Q 2>/dev/null | grep -iE "nvidia|dkms|linux |linux-firmware |gpu-unlock"
+  echo
+  echo "=== CURRENT: kernel params ==="
+  cat /proc/cmdline
+  echo
+  echo "=== CURRENT: dmesg (last 100) ==="
+  journalctl -k -b 0 --no-pager -o short-precise 2>/dev/null | tail -100
+} > "$OUT" 2>&1
+
+echo "Отчёт сохранён: $OUT"
+echo "Просто пришли мне этот путь/файл."

@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# fasticon — поставить картинку-логотип в fastfetch.
+#
+#   fasticon путь/к/картинке.png   установить PNG (или JPG/WebP — сконвертирует)
+#   fasticon --show                показать текущую иконку и путь
+#   fasticon --remove              убрать иконку (вернётся fallback_logo)
+#   fasticon --help                эта справка
+#
+# Картинка сохраняется в ~/.config/fastfetch/icon.png, после чего
+# конфиг fastfetch пересобирается через theme.py. Ширина/высота логотипа
+# задаются в ~/.config/fastfetch/config.template.jsonc.
+
+set -euo pipefail
+
+ICON="$HOME/.config/fastfetch/icon.png"
+THEME="$HOME/.config/waybar/scripts/theme.py"
+
+die() { echo "fasticon: $*" >&2; exit 1; }
+
+usage() {
+    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+regenerate() {
+    if [[ -x "$THEME" ]]; then
+        "$THEME" >/dev/null
+    fi
+}
+
+case "${1:-}" in
+    ""|-h|--help|help)
+        usage
+        [[ -n "${1:-}" ]] || exit 2
+        exit 0
+        ;;
+    --show|show)
+        if [[ -f "$ICON" ]]; then
+            echo "иконка: $ICON"
+            magick identify "$ICON" 2>/dev/null || file "$ICON"
+        else
+            echo "иконки нет: $ICON"
+            exit 1
+        fi
+        exit 0
+        ;;
+    --remove|remove)
+        if [[ -f "$ICON" ]]; then
+            rm -f "$ICON"
+            regenerate
+            echo "иконка удалена: $ICON"
+        else
+            echo "иконки и так нет: $ICON"
+        fi
+        exit 0
+        ;;
+    -*)
+        die "неизвестный ключ: $1 (см. fasticon --help)"
+        ;;
+esac
+
+src="$1"
+[[ -f "$src" ]] || die "файл не найден: $src"
+[[ -r "$src" ]] || die "файл не читается: $src"
+
+command -v magick >/dev/null 2>&1 || die "нужен ImageMagick (magick)"
+
+magick identify "$src" >/dev/null 2>&1 || die "это не картинка: $src"
+
+mkdir -p "$(dirname "$ICON")"
+
+tmp="$(mktemp "$ICON.XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
+
+# Приводим к PNG, убираем метаданные и ограничиваем размер разумным
+# пределом (fastfetch всё равно уменьшает картинку при выводе).
+magick "$src" \
+    -auto-orient \
+    -background none \
+    -resize '1600x1600>' \
+    -strip \
+    -define png:compression-level=9 \
+    "PNG:$tmp"
+
+mv -f "$tmp" "$ICON"
+trap - EXIT
+
+regenerate
+
+echo "иконка fastfetch установлена: $ICON"

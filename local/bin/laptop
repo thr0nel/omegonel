@@ -1,0 +1,86 @@
+#!/bin/sh
+# laptop — SSH-доступ к ноутбуку (Arch, только терминал).
+#
+#   laptop              интерактивная сессия
+#   laptop <команда>    выполнить команду на ноутбуке
+#   laptop tm           сессия tmux (переживает обрыв связи)
+#   laptop ip           показать найденный адрес ноутбука
+#
+# Если ноутбук получил другой адрес по DHCP, скрипт сам найдёт его в подсети.
+# Настройка через переменные:
+#   LAPTOP_HOST=192.168.1.50
+#   LAPTOP_USER=ваш_логин
+#   LAPTOP_KEY=~/.ssh/laptop_ed25519
+set -u
+
+USER_NAME="${LAPTOP_USER:-${USER:-$(id -un)}}"
+KEY="${LAPTOP_KEY:-$HOME/.ssh/laptop_ed25519}"
+KNOWN="${LAPTOP_KNOWN_HOSTS:-$HOME/.ssh/known_hosts}"
+PREFERRED="${LAPTOP_HOST:-}"
+if [ -z "$PREFERRED" ]; then
+    echo "laptop: задайте адрес ноутбука, например LAPTOP_HOST=192.168.1.50 laptop" >&2
+    exit 2
+fi
+SUBNET="${PREFERRED%.*}."
+
+SSH_OPTS="-i $KEY -o IdentitiesOnly=yes -o UserKnownHostsFile=$KNOWN
+          -o StrictHostKeyChecking=accept-new -o ConnectTimeout=3
+          -o ServerAliveInterval=30 -o ServerAliveCountMax=4"
+
+# тот ли это ноутбук: отвечает нашим ключом и опознаётся по имени или маркеру
+is_laptop() {
+    out=$(ssh $SSH_OPTS -o BatchMode=yes "$USER_NAME@$1" \
+              'cat /etc/hostname 2>/dev/null; cat /etc/ssh-laptop-id 2>/dev/null' 2>/dev/null) || return 1
+    case "$out" in
+        *laptop*|*archlap*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+port_open() {
+    timeout 1 bash -c "exec 3<>/dev/tcp/$1/22" 2>/dev/null
+}
+
+scan() {
+    tmp=$(mktemp) || return 1
+    n=2
+    while [ "$n" -le 254 ]; do
+        ( port_open "$SUBNET$n" && echo "$SUBNET$n" >>"$tmp" ) &
+        n=$((n + 1))
+        [ $((n % 32)) -eq 0 ] && wait
+    done
+    wait
+
+    for ip in $(sort -t. -k4 -n "$tmp" 2>/dev/null); do
+        if is_laptop "$ip"; then
+            rm -f "$tmp"
+            echo "$ip"
+            return 0
+        fi
+    done
+    rm -f "$tmp"
+    return 1
+}
+
+if is_laptop "$PREFERRED"; then
+    target=$PREFERRED
+else
+    printf 'ноутбук не отвечает на %s, ищу в сети...\n' "$PREFERRED" >&2
+    target=$(scan) || true
+fi
+
+if [ -z "${target:-}" ]; then
+    echo "ноутбук не найден. Он включён и в той же сети?" >&2
+    exit 1
+fi
+
+if [ "$target" != "$PREFERRED" ]; then
+    printf 'найден на %s\n' "$target" >&2
+fi
+
+case "${1:-}" in
+    ip) echo "$target" ;;
+    tm) exec ssh $SSH_OPTS -t "$USER_NAME@$target" 'tmux new -A -s main' ;;
+    "") exec ssh $SSH_OPTS "$USER_NAME@$target" ;;
+    *)  exec ssh $SSH_OPTS "$USER_NAME@$target" "$@" ;;
+esac

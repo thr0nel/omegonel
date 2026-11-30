@@ -1,0 +1,12 @@
+{
+    "wallpaper_path": "Pictures/Wallpapers",
+    "cache_path": ".cache/quickshell/thumbs/",
+    "number_of_pictures": 10,
+    "border_color": "#80FFFFFF",
+    "cache_batch_size": 20,
+    "image_extensions": "jpg,jpeg,png,webp,gif",
+    "video_extensions": "mp4,webm,mkv,mov,m4v",
+    "mpv_options": "no-audio loop hwdec=auto panscan=1.0",
+    "mpvpaper_flags": "-p -a full",
+    "restore_on_login": true
+}

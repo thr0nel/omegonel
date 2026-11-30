@@ -1,0 +1,86 @@
+// Шаблон Fastfetch. theme.py подставляет цвета темы и данные логотипа,
+// затем пишет готовый ~/.config/fastfetch/config.jsonc.
+//
+// Вёрстку можно править здесь. Картинку ставит `fasticon путь/к/файлу.png`.
+{
+    "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+
+    "logo": {
+        "type": "@logo_type",
+        "source": "@logo_source",
+        "width": 30,
+        "height": 16,
+        "preserveAspectRatio": true,
+        "padding": {
+            "right": 2
+        },
+        "chafa": {
+            "canvasMode": "TRUECOLOR",
+            "fgOnly": true
+        }
+    },
+
+    "display": {
+        "separator": " \uf178 ",
+        "color": "@foreground",
+        "brightColor": false,
+        "key": {
+            "type": "icon",
+            "paddingLeft": 2
+        },
+        "constants": [
+            "─────────────────"
+        ]
+    },
+
+    "modules": [
+        {
+            "type": "custom",
+            "format": "{#@muted}┌{$1} {#@primary}{#1}Hardware Information{#} {#@muted}{$1}┐{#}"
+        },
+        { "type": "host",     "keyColor": "@primary",   "outputColor": "@foreground" },
+        { "type": "cpu",      "keyColor": "@secondary", "outputColor": "@foreground" },
+        { "type": "gpu",      "keyColor": "@primary",   "outputColor": "@foreground" },
+        { "type": "memory",   "keyColor": "@secondary", "outputColor": "@foreground" },
+        { "type": "swap",     "keyColor": "@primary",   "outputColor": "@foreground" },
+        {
+            "type": "disk",
+            "folders": "/",
+            "keyColor": "@secondary",
+            "outputColor": "@foreground"
+        },
+        { "type": "display",  "keyColor": "@primary",   "outputColor": "@foreground" },
+        { "type": "sound",    "keyColor": "@secondary", "outputColor": "@foreground" },
+
+        {
+            "type": "custom",
+            "format": "{#@muted}├{$1} {#@primary}{#1}Software Information{#} {#@muted}{$1}┤{#}"
+        },
+        { "type": "title",        "keyColor": "@primary",   "outputColor": "@foreground",
+          "key": "Title", "keyIcon": "\uf007", "format": "{user-name}@{host-name}" },
+        { "type": "os",           "keyColor": "@secondary", "outputColor": "@foreground" },
+        { "type": "kernel",       "keyColor": "@primary",   "outputColor": "@foreground" },
+        { "type": "wm",           "keyColor": "@secondary", "outputColor": "@foreground" },
+        { "type": "shell",        "keyColor": "@primary",   "outputColor": "@foreground" },
+        { "type": "terminal",     "keyColor": "@secondary", "outputColor": "@foreground" },
+        { "type": "terminalfont", "keyColor": "@primary",   "outputColor": "@foreground" },
+        { "type": "packages",     "keyColor": "@secondary", "outputColor": "@foreground", "combined": true },
+        { "type": "uptime",       "keyColor": "@primary",   "outputColor": "@foreground" },
+        {
+            "type": "localip",
+            "compact": true,
+            "keyColor": "@secondary",
+            "outputColor": "@foreground"
+        },
+
+        {
+            "type": "custom",
+            "format": "{#@muted}└{$1}──────────────────────{$1}┘{#}"
+        },
+        {
+            "type": "colors",
+            "paddingLeft": 2,
+            "symbol": "circle"
+        }
+    ]
+}

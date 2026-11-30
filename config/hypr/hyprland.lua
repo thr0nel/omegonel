@@ -1,0 +1,405 @@
+-- ============================================================================
+--  Hyprland — единый конфиг
+--  ~/.config/hypr/hyprland.lua
+--  Документация: https://wiki.hypr.land/Configuring/
+-- ============================================================================
+
+-- ----------------------------------------------------------------------------
+-- 1. ПЕРЕМЕННЫЕ И ПРОГРАММЫ
+-- ----------------------------------------------------------------------------
+
+local home = os.getenv("HOME")
+
+local mainMod = "SUPER"
+
+local terminal = "kitty"
+local menu = "rofi -show drun"
+local fileManager = "kitty zsh -c 'yazi; zsh'"
+local browser = "firefox"
+
+-- ----------------------------------------------------------------------------
+-- 2. МОНИТОРЫ
+-- ----------------------------------------------------------------------------
+-- https://wiki.hypr.land/Configuring/Basics/Monitors/
+--
+-- Список мониторов генерируется установщиком в ~/.config/hypr/monitors.lua
+-- по данным `hyprctl monitors -j` (или берётся универсальный вариант).
+-- Пересобрать после подключения/замены монитора:
+--     omegonel monitors
+--
+-- Если файла нет, используется безопасный вариант «все мониторы»: Hyprland
+-- сам выберет preferred-режим и расставит их автоматически.
+
+local monitors_file = home .. "/.config/hypr/monitors.lua"
+local monitors_fh = io.open(monitors_file, "r")
+if monitors_fh then
+	monitors_fh:close()
+	dofile(monitors_file)
+else
+	hl.monitor({
+		output = "",
+		mode = "preferred",
+		position = "auto",
+		scale = 1,
+	})
+end
+
+-- ----------------------------------------------------------------------------
+-- 3. АВТОЗАПУСК
+-- ----------------------------------------------------------------------------
+
+hl.on("hyprland.start", function()
+	hl.exec_cmd("waybar")
+	-- иконки приложений на индикаторах рабочих столов waybar
+	hl.exec_cmd(home .. "/.config/waybar/scripts/workspace_apps.py")
+	-- все панели Quickshell одним процессом: уведомления и история,
+	-- громкость, календарь, таблетки нагрузки и раскладки
+	hl.exec_cmd("env QS_NO_RELOAD_POPUP=1 qs -n -d -c desktop")
+	hl.exec_cmd("command -v nm-applet >/dev/null && nm-applet")
+	hl.exec_cmd("command -v wl-paste >/dev/null && wl-paste --type text --watch cliphist store")
+	hl.exec_cmd("command -v wl-paste >/dev/null && wl-paste --type image --watch cliphist store")
+	hl.exec_cmd("sh -c 'for p in /usr/lib/polkit-kde-authentication-agent-1 /usr/lib/polkit-gnome-authentication-agent-1; do [ -x \"$p\" ] && exec \"$p\"; done'")
+	hl.exec_cmd("command -v awww-daemon >/dev/null && awww-daemon")
+	-- восстановить последние обои (включая MP4 через mpvpaper) после входа
+	hl.exec_cmd("sleep 2; bash " .. home .. "/.config/quickshell/hyprquickpaper/restore.sh")
+	-- прокси в фоне: запускаем только если секрет уже заполнен,
+	-- иначе не показываем уведомление при каждом входе
+	hl.exec_cmd("sh -c 'grep -qE \"^TG_WS_PROXY_SECRET=.+\" \"$HOME/.config/omegonel/secrets.env\" 2>/dev/null && exec \"$HOME/.local/bin/tg-ws-proxy\"'")
+	-- сохранение сессии: watcher + вопрос о восстановлении окон
+	hl.exec_cmd(home .. "/.local/bin/hypr-session start")
+	-- подсветка комплектующих (OpenRGB); безопасно пропускается, если нет openrgb
+	hl.exec_cmd("command -v openrgb >/dev/null && { pgrep -f 'openrgb --server' >/dev/null || openrgb --server; }")
+	-- подсветка комплектующих применяется в hyprquickpaper/commands.sh
+	-- командой devicetheming restore (после смены/восстановления обоев)
+end)
+
+-- ----------------------------------------------------------------------------
+-- 4. ПЕРЕМЕННЫЕ ОКРУЖЕНИЯ
+-- ----------------------------------------------------------------------------
+
+-- Курсор Inscryption — если тема установлена в ~/.icons. Иначе остаётся
+-- системный курсор, и сессия не ломается на чистой машине.
+local cursor_theme = home .. "/.icons/Inscryption-Cursor/index.theme"
+local cursor_fh = io.open(cursor_theme, "r")
+if cursor_fh then
+	cursor_fh:close()
+	hl.env("XCURSOR_THEME", "Inscryption-Cursor")
+else
+	hl.env("XCURSOR_THEME", "Adwaita")
+end
+hl.env("XCURSOR_SIZE", "24")
+hl.env("QT_QPA_PLATFORM", "wayland")
+hl.env("QT_QPA_PLATFORMTHEME", "qt5ct")
+hl.env("MOZ_ENABLE_WAYLAND", "1")
+
+-- ----------------------------------------------------------------------------
+-- 5. ВВОД (клавиатура, мышь, тачпад)
+-- ----------------------------------------------------------------------------
+
+hl.config({
+	input = {
+		kb_layout = "us,ru",
+		kb_options = "grp:alt_shift_toggle",
+		follow_mouse = 1,
+		sensitivity = 0.5,
+		touchpad = {
+			natural_scroll = false,
+			tap_to_click = true,
+		},
+	},
+	cursor = {
+		no_hardware_cursors = true,
+	},
+})
+
+-- ----------------------------------------------------------------------------
+-- 6. ВНЕШНИЙ ВИД И АНИМАЦИИ
+-- ----------------------------------------------------------------------------
+
+hl.config({ render = { expand_undersized_textures = false } })
+
+hl.config({
+	general = {
+		gaps_in = 10,
+		gaps_out = 50,
+		border_size = 0,
+		resize_on_border = true,
+		allow_tearing = false,
+		layout = "dwindle",
+	},
+	decoration = {
+		rounding = 8,
+		blur = {
+			enabled = true,
+			size = 5,
+			passes = 1,
+			vibrancy = 0.2,
+		},
+		shadow = {
+			enabled = true,
+			range = 6,
+			render_power = 3,
+		},
+	},
+	animations = {
+		enabled = true,
+	},
+})
+
+hl.curve("easeOut", { type = "bezier", points = { { 0.05, 0.9 }, { 0.1, 1.0 } } })
+
+hl.animation({ leaf = "windows", enabled = true, speed = 5, bezier = "easeOut" })
+hl.animation({ leaf = "windowsOut", enabled = true, speed = 5, bezier = "easeOut" })
+hl.animation({ leaf = "border", enabled = true, speed = 5, bezier = "default" })
+hl.animation({ leaf = "fade", enabled = true, speed = 4, bezier = "default" })
+hl.animation({ leaf = "workspaces", enabled = true, speed = 7, bezier = "default", style = "slidefade" })
+
+-- ----------------------------------------------------------------------------
+-- 7. РАСКЛАДКИ
+-- ----------------------------------------------------------------------------
+
+hl.config({
+	dwindle = { preserve_split = true },
+	master = { new_status = "master" },
+})
+
+-- ----------------------------------------------------------------------------
+-- 8. РАЗНОЕ
+-- ----------------------------------------------------------------------------
+
+hl.config({
+	misc = {
+		disable_hyprland_logo = true,
+		disable_splash_rendering = true,
+		middle_click_paste = false,
+	},
+})
+
+-- ----------------------------------------------------------------------------
+-- 9. ГОРЯЧИЕ КЛАВИШИ
+-- ----------------------------------------------------------------------------
+
+-- Запуск приложений и управление окнами
+hl.bind(mainMod .. " + Q", hl.dsp.exec_cmd(terminal))
+-- Закрыть окно: штатно, а если приложение зависло — принудительно (SIGTERM → SIGKILL)
+hl.bind(mainMod .. " + C", hl.dsp.exec_cmd(home .. "/.config/hypr/scripts/smart-close.sh"))
+hl.bind(mainMod .. " + E", hl.dsp.exec_cmd(fileManager))
+hl.bind(mainMod .. " + B", hl.dsp.exec_cmd(browser))
+hl.bind(mainMod .. " + F", hl.dsp.window.fullscreen({ mode = 0 }))
+hl.bind(mainMod .. " + R", hl.dsp.exec_cmd("pgrep -x rofi >/dev/null && pkill -x rofi || " .. menu))
+hl.bind("SUPER + Tab", hl.dsp.exec_cmd("hyprlock"))
+
+-- Меню выхода
+hl.bind(
+	mainMod .. " + GRAVE",
+	hl.dsp.exec_cmd("pgrep -x wlogout >/dev/null || wlogout -b 1 -c 20 -r 20 -m 80")
+)
+
+-- Обои (quickshell)
+hl.bind(mainMod .. " + W", hl.dsp.exec_cmd("quickshell -n -c hyprquickpaper"))
+
+-- Прозрачность активного окна
+hl.bind(mainMod .. " + O", hl.dsp.exec_cmd(home .. "/.config/hypr/scripts/opacity.sh"))
+
+-- Буфер обмена
+hl.bind(
+	mainMod .. " + V",
+	hl.dsp.exec_cmd("pgrep -x rofi >/dev/null && pkill -x rofi || " .. home .. "/.local/bin/cliphist-rofi")
+)
+
+-- Скриншот области
+hl.bind("Print", hl.dsp.exec_cmd(home .. "/.local/bin/screenshot-area"))
+
+-- Плавающее окно: переключить, отцентрировать на 70% и изменить размер
+hl.bind(mainMod .. " + Space", function()
+	hl.dispatch(hl.dsp.window.float({ action = "toggle" }))
+
+	local w = hl.get_active_window()
+	if w ~= nil and w.floating then
+		local mon = hl.get_active_monitor()
+		if mon ~= nil then
+			local target_w = math.floor(mon.width * 0.7)
+			local target_h = math.floor(mon.height * 0.7)
+
+			hl.dispatch(hl.dsp.window.resize({ x = target_w, y = target_h, relative = false }))
+
+			local mon_x = mon.x or 0
+			local mon_y = mon.y or 0
+			local target_x = mon_x + math.floor((mon.width - target_w) / 2)
+			local target_y = mon_y + math.floor((mon.height - target_h) / 2)
+
+			hl.dispatch(hl.dsp.window.move({ x = target_x, y = target_y, relative = false }))
+		end
+	end
+end)
+
+-- Перемещение и ресайз окна мышью
+hl.bind(mainMod .. " + mouse:272", hl.dsp.window.drag(), { mouse = true })
+hl.bind(mainMod .. " + mouse:273", hl.dsp.window.resize(), { mouse = true })
+
+-- Переключение рабочих столов: Mod + [0-9]
+-- Окно с фокусом остаётся на месте
+for i = 1, 10 do
+	local key = i % 10 -- 10 -> клавиша 0
+	hl.bind(mainMod .. " + " .. key, hl.dsp.focus({ workspace = i }))
+	hl.bind(mainMod .. " + SHIFT + " .. key, hl.dsp.window.move({ workspace = i, silent = false }))
+end
+
+-- Прокрутка рабочих столов колесом: без зацикливания, по одному тику
+hl.config({ binds = { scroll_event_delay = 0 } })
+
+local function scroll_workspace(step)
+	local mon = hl.get_active_monitor()
+	local active = mon and mon.active_workspace
+	if mon == nil or active == nil then
+		return
+	end
+
+	local ids = {}
+	for _, ws in ipairs(hl.get_workspaces()) do
+		if not ws.special and ws.monitor ~= nil and ws.monitor.id == mon.id then
+			ids[#ids + 1] = ws.id
+		end
+	end
+	table.sort(ids)
+
+	local current = nil
+	for i, id in ipairs(ids) do
+		if id == active.id then
+			current = i
+			break
+		end
+	end
+
+	if current == nil then
+		return
+	end
+
+	local target = current + step
+	if target < 1 or target > #ids then
+		return -- уже на краю: останавливаемся вместо перехода по кругу
+	end
+
+	hl.dispatch(hl.dsp.focus({ workspace = ids[target] }))
+end
+
+hl.bind(mainMod .. " + mouse_down", function()
+	scroll_workspace(1)
+end)
+hl.bind(mainMod .. " + mouse_up", function()
+	scroll_workspace(-1)
+end)
+
+-- Waybar: вкл/выкл, таблетка нагрузки, домашняя кнопка
+hl.bind(
+	mainMod .. " + SHIFT + W",
+	hl.dsp.exec_cmd("sh -c 'pgrep -x waybar >/dev/null && pkill waybar || nohup waybar >/dev/null 2>&1 &'")
+)
+hl.bind(mainMod .. " + Home", hl.dsp.exec_cmd(home .. "/.config/waybar/scripts/sysinfo_toggle.sh"))
+
+-- Мультимедиа
+hl.bind(
+	"XF86AudioRaiseVolume",
+	hl.dsp.exec_cmd("wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+"),
+	{ locked = true, repeating = true }
+)
+hl.bind(
+	"XF86AudioLowerVolume",
+	hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"),
+	{ locked = true, repeating = true }
+)
+hl.bind("XF86AudioMute", hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"), { locked = true })
+hl.bind("XF86AudioPlay", hl.dsp.exec_cmd("playerctl play-pause"), { locked = true })
+hl.bind("XF86AudioNext", hl.dsp.exec_cmd("playerctl next"), { locked = true })
+hl.bind("XF86AudioPrev", hl.dsp.exec_cmd("playerctl previous"), { locked = true })
+
+-- ----------------------------------------------------------------------------
+-- 10. ПРАВИЛА ОКОН И СЛОЁВ
+-- ----------------------------------------------------------------------------
+
+-- Размытие waybar
+hl.layer_rule({
+	match = { namespace = "waybar" },
+	blur = true,
+	ignore_alpha = 0,
+})
+
+-- Размытие rofi
+hl.layer_rule({
+	match = { namespace = "rofi" },
+	blur = true,
+	ignore_alpha = 0.15,
+})
+
+-- Раскрытая таблетка нагрузки поверх полноэкранных приложений
+hl.layer_rule({
+	match = { namespace = "sysinfo-overlay" },
+	blur = true,
+})
+
+-- Таблетка раскладки живёт на том же слое overlay, что и нагрузка.
+-- Меньший order кладёт поверхность выше в стеке, поэтому -100.
+hl.layer_rule({
+	match = { namespace = "lang-overlay" },
+	order = -100,
+})
+
+-- Не давать приложениям таскать/ресайзить окно за собственный заголовок (CSD)
+hl.window_rule({
+	name = "no-csd-drag",
+	match = { class = ".*" },
+	no_xdg_drags = true,
+})
+
+-- Плавающие служебные окна
+hl.window_rule({
+	name = "float-pavucontrol",
+	match = { class = "^(pavucontrol)$" },
+	float = true,
+})
+hl.window_rule({
+	name = "float-nm-connection-editor",
+	match = { class = "^(nm-connection-editor)$" },
+	float = true,
+})
+hl.window_rule({
+	name = "float-blueman-manager",
+	match = { class = "^(blueman-manager)$" },
+	float = true,
+})
+hl.window_rule({
+	name = "float-open-file",
+	match = { title = "^(Open File)$" },
+	float = true,
+})
+hl.window_rule({
+	name = "float-save-file",
+	match = { title = "^(Save File)$" },
+	float = true,
+})
+
+--Полупразрачная главная страница firefox
+hl.window_rule({
+	name = "firefox-newtab-semitransparent",
+	match = { class = "^(firefox)$", title = "^(Mozilla Firefox)$" },
+	opacity = 0.65,
+})
+
+-- ----------------------------------------------------------------------------
+-- 11. СЕССИЯ
+-- ----------------------------------------------------------------------------
+
+-- Финальный снимок сессии перед выходом/перезагрузкой (основное делает watcher)
+hl.on("hyprland.shutdown", function()
+	os.execute("timeout 8 " .. home .. "/.local/bin/hypr-session save --final >/dev/null 2>&1")
+end)
+
+-- ----------------------------------------------------------------------------
+-- 12. ВНЕШНИЕ МОДУЛИ (необязательно)
+-- ----------------------------------------------------------------------------
+
+-- HyprMod / hyprland-gui, если установлен
+local ok = pcall(require, "hyprland-gui")
+if not ok then
+	print("hyprland-gui not found, skipping (install HyprMod to enable it)")
+end

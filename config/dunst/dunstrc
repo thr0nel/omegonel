@@ -1,0 +1,112 @@
+# Уведомления в стиле Waybar: серые карточки + акцентная полоса.
+#
+# Акцентные цвета (frame_color, highlight) генерируются скриптом
+# ~/.config/waybar/scripts/theme.py в файл:
+#     ~/.config/dunst/dunstrc.d/99-theming.conf
+#
+# При включённом режиме "wallpaper": { "enabled": true } в
+# ~/.config/waybar/theme.jsonc полоса и рамка окрашиваются в цвета
+# текущих обоев. Иначе берутся статичные акценты из theme.jsonc.
+#
+# Пересобрать и применить:
+#     ~/.config/waybar/scripts/theme.py --reload
+
+[global]
+    monitor = 0
+    follow = none
+
+    ### Геометрия ###
+    width = 380
+    height = (80, 420)
+    origin = top-right
+    offset = (14, 52)
+    scale = 0
+    notification_limit = 20
+
+    ### Полоса прогресса ###
+    progress_bar = true
+    progress_bar_horizontal_alignment = left
+    progress_bar_height = 8
+    progress_bar_frame_width = 0
+    progress_bar_min_width = 300
+    progress_bar_max_width = 380
+    progress_bar_corner_radius = 4
+    progress_bar_corners = all
+
+    ### Иконки ###
+    icon_corner_radius = 10
+    icon_corners = all
+    enable_recursive_icon_lookup = true
+    icon_theme = "Adwaita, Papirus, hicolor"
+    icon_position = left
+    min_icon_size = 28
+    max_icon_size = 48
+
+    ### Карточка ###
+    indicate_hidden = yes
+    transparency = 0
+    separator_height = 0
+    padding = 14
+    horizontal_padding = 16
+    text_icon_padding = 14
+    frame_width = 2
+    frame_color = "#7be9ca"
+    gap_size = 10
+    separator_color = frame
+    corner_radius = 16
+    corners = all
+
+    ### Текст ###
+    font = Noto Sans 10
+    line_height = 0
+    markup = full
+    format = "<span size='small' alpha='65%'>%a</span>\n<b>%s</b>\n%b"
+    alignment = left
+    vertical_alignment = center
+    show_age_threshold = 60
+    ellipsize = end
+    ignore_newline = no
+    word_wrap = yes
+    stack_duplicates = true
+    hide_duplicate_count = false
+    show_indicators = no
+    enable_posix_regex = true
+
+    ### История и поведение ###
+    sort = yes
+    idle_threshold = 120
+    sticky_history = yes
+    history_length = 50
+    always_run_script = true
+    title = Dunst
+    class = Dunst
+    ignore_dbusclose = false
+    force_xwayland = false
+    layer = overlay
+    keyboard_shortcuts = true
+
+    ### Мышь ###
+    mouse_left_click = close_current
+    mouse_middle_click = do_action, close_current
+    mouse_right_click = close_all
+
+[urgency_low]
+    background = "#2d2d2d"
+    foreground = "#bdbdbd"
+    frame_color = "#7be9ca"
+    highlight = "#7be9ca, #b4befe"
+    timeout = 6
+
+[urgency_normal]
+    background = "#2f2f2f"
+    foreground = "#f2f2f2"
+    frame_color = "#7be9ca"
+    highlight = "#7be9ca, #b4befe"
+    timeout = 9
+
+[urgency_critical]
+    background = "#312c2c"
+    foreground = "#ffffff"
+    frame_color = "#ff5555"
+    highlight = "#ff5555, #7be9ca"
+    timeout = 0

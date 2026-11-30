@@ -1,0 +1,20 @@
+UNIT FILE                          STATE   PRESET
+cups.path                          enabled disabled
+cups.service                       enabled disabled
+getty@.service                     enabled enabled
+NetworkManager-dispatcher.service  enabled disabled
+NetworkManager-wait-online.service enabled disabled
+NetworkManager.service             enabled disabled
+sddm.service                       enabled disabled
+sshd.service                       enabled disabled
+systemd-timesyncd.service          enabled enabled
+v2ray.service                      enabled disabled
+warp-svc.service                   enabled disabled
+yt-warp-nft.service                enabled disabled
+zapret_discord_youtube.service     enabled disabled
+cups.socket                        enabled disabled
+systemd-userdbd.socket             enabled enabled
+remote-fs.target                   enabled enabled
+fstrim.timer                       enabled disabled
+
+17 unit files listed.

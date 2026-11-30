@@ -1,0 +1,52 @@
+/* Сгенерировано ~/.config/waybar/scripts/theme.py — не редактировать вручную.
+   Источник: монохромные обои — нейтральные акценты: /home/thronel/SSD/DownloadsStorage/Wallpapers/A06.mp4
+   Правьте ~/.config/waybar/theme.jsonc и запускайте theme.py --reload. */
+
+@define-color bar_background rgba(20, 20, 20, 0);
+@define-color bar_foreground #ffffff;
+
+@define-color center_bg rgba(20, 20, 20, 0.45);
+@define-color center_fg #e0e0e0;
+
+@define-color workspaces_active_bg #e0e0e0;
+@define-color workspaces_active_fg #141414;
+@define-color workspaces_hover_bg rgba(255, 255, 255, 0.15);
+@define-color workspaces_empty_fg rgba(255, 255, 255, 0.45);
+@define-color workspaces_urgent_bg #ff5555;
+@define-color workspaces_urgent_fg #ffffff;
+
+@define-color sysinfo_cpu_bg #e0e0e0;
+@define-color sysinfo_cpu_fg #141414;
+@define-color sysinfo_gpu_bg #e0e0e0;
+@define-color sysinfo_gpu_fg #141414;
+@define-color sysinfo_full_bg rgba(20, 20, 20, 0.55);
+@define-color sysinfo_full_fg #ffffff;
+@define-color sysinfo_cpu_border rgba(224, 224, 224, 0.6);
+@define-color sysinfo_gpu_border rgba(224, 224, 224, 0.6);
+
+@define-color clock_am_bg #e0e0e0;
+@define-color clock_am_fg #141414;
+@define-color clock_pm_bg #e0e0e0;
+@define-color clock_pm_fg #141414;
+
+@define-color lang_eng_bg #e0e0e0;
+@define-color lang_eng_fg #141414;
+@define-color lang_rus_bg #e0e0e0;
+@define-color lang_rus_fg #141414;
+
+@define-color mpris_bg #e0e0e0;
+@define-color mpris_fg #141414;
+@define-color mpris_expanded_bg #e0e0e0;
+@define-color mpris_expanded_fg #141414;
+
+@define-color audio_bg #e0e0e0;
+@define-color audio_fg #141414;
+
+@define-color power_bg #e0e0e0;
+@define-color power_fg #141414;
+
+@define-color temperature_critical_fg #ff5555;
+
+@define-color tooltip_bg rgba(20, 20, 20, 0.4);
+@define-color tooltip_fg #ffffff;
+@define-color tooltip_border rgba(255, 255, 255, 0);

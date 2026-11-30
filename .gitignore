@@ -1,0 +1,15 @@
+# Секреты
+config/omegonel/secrets.env
+secrets.env
+
+# Мусор
+**/__pycache__/
+**/*.pyc
+*.bak
+*.bak.*
+*.bak-*
+*.log
+.cache/
+
+# Резервные копии конфигов
+.config-backups/

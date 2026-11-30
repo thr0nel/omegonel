@@ -1,0 +1,89 @@
+// Сгенерировано ~/.config/waybar/scripts/theme.py — не редактировать вручную.
+// Шаблон: /home/thronel/.config/fastfetch/config.template.jsonc
+// Правьте шаблон и запускайте theme.py --reload (или fasticon).
+// Шаблон Fastfetch. theme.py подставляет цвета темы и данные логотипа,
+// затем пишет готовый ~/.config/fastfetch/config.jsonc.
+//
+// Вёрстку можно править здесь. Картинку ставит `fasticon путь/к/файлу.png`.
+{
+    "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+
+    "logo": {
+        "type": "chafa",
+        "source": "/home/thronel/.config/fastfetch/icon.png",
+        "width": 30,
+        "height": 16,
+        "preserveAspectRatio": true,
+        "padding": {
+            "right": 2
+        },
+        "chafa": {
+            "canvasMode": "TRUECOLOR",
+            "fgOnly": true
+        }
+    },
+
+    "display": {
+        "separator": " \uf178 ",
+        "color": "#dbdbdb",
+        "brightColor": false,
+        "key": {
+            "type": "icon",
+            "paddingLeft": 2
+        },
+        "constants": [
+            "─────────────────"
+        ]
+    },
+
+    "modules": [
+        {
+            "type": "custom",
+            "format": "{##6e6e6e}┌{$1} {##e0e0e0}{#1}Hardware Information{#} {##6e6e6e}{$1}┐{#}"
+        },
+        { "type": "host",     "keyColor": "#e0e0e0",   "outputColor": "#dbdbdb" },
+        { "type": "cpu",      "keyColor": "#e0e0e0", "outputColor": "#dbdbdb" },
+        { "type": "gpu",      "keyColor": "#e0e0e0",   "outputColor": "#dbdbdb" },
+        { "type": "memory",   "keyColor": "#e0e0e0", "outputColor": "#dbdbdb" },
+        { "type": "swap",     "keyColor": "#e0e0e0",   "outputColor": "#dbdbdb" },
+        {
+            "type": "disk",
+            "folders": "/",
+            "keyColor": "#e0e0e0",
+            "outputColor": "#dbdbdb"
+        },
+        { "type": "display",  "keyColor": "#e0e0e0",   "outputColor": "#dbdbdb" },
+        { "type": "sound",    "keyColor": "#e0e0e0", "outputColor": "#dbdbdb" },
+
+        {
+            "type": "custom",
+            "format": "{##6e6e6e}├{$1} {##e0e0e0}{#1}Software Information{#} {##6e6e6e}{$1}┤{#}"
+        },
+        { "type": "title",        "keyColor": "#e0e0e0",   "outputColor": "#dbdbdb",
+          "key": "Title", "keyIcon": "\uf007", "format": "{user-name}@{host-name}" },
+        { "type": "os",           "keyColor": "#e0e0e0", "outputColor": "#dbdbdb" },
+        { "type": "kernel",       "keyColor": "#e0e0e0",   "outputColor": "#dbdbdb" },
+        { "type": "wm",           "keyColor": "#e0e0e0", "outputColor": "#dbdbdb" },
+        { "type": "shell",        "keyColor": "#e0e0e0",   "outputColor": "#dbdbdb" },
+        { "type": "terminal",     "keyColor": "#e0e0e0", "outputColor": "#dbdbdb" },
+        { "type": "terminalfont", "keyColor": "#e0e0e0",   "outputColor": "#dbdbdb" },
+        { "type": "packages",     "keyColor": "#e0e0e0", "outputColor": "#dbdbdb", "combined": true },
+        { "type": "uptime",       "keyColor": "#e0e0e0",   "outputColor": "#dbdbdb" },
+        {
+            "type": "localip",
+            "compact": true,
+            "keyColor": "#e0e0e0",
+            "outputColor": "#dbdbdb"
+        },
+
+        {
+            "type": "custom",
+            "format": "{##6e6e6e}└{$1}──────────────────────{$1}┘{#}"
+        },
+        {
+            "type": "colors",
+            "paddingLeft": 2,
+            "symbol": "circle"
+        }
+    ]
+}
