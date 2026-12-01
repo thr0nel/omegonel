@@ -117,3 +117,12 @@ qs list
 qs ipc -c desktop call notifications count
 qs ipc -c desktop call calendar toggle
 ```
+
+## Меню сети (`networkpopup`)
+
+Всплывающая карточка под правой таблеткой сети, оформленная в стиле календаря.
+Вызывается из Waybar командой `qs ipc -c desktop call network toggle`.
+
+* Читает список подключений и Wi-Fi сетей из `waybar/scripts/network_items.py`;
+* Выполняет подключение/отключение и переключает радио через `waybar/scripts/network_action.sh`;
+* Для защищённых Wi-Fi сетей без сохранённого профиля запрашивает пароль прямо внутри карточки.

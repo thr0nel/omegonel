@@ -10,18 +10,7 @@
 
 ![Пример настройки райса](Rice.png)
 
-## Что внутри
-
-| Компонент | Что настроено |
-|---|---|
-| **Hyprland** | Lua-конфиг, мониторы, правила окон, анимации, автозапуск |
-| **Waybar** | 8 «таблеток» по 28 px: нагрузка CPU/GPU, часы, раскладка, уведомления, рабочие столы, плеер, громкость, сеть, питание |
-| **Quickshell** | Единый `desktop`: уведомления и история, OSD громкости, календарь, таблетки нагрузки/раскладки + выбор обоев (картинки и видео) |
-| **Тема** | Единый `theme.jsonc` → Waybar, foot, kitty, starship, cava, fastfetch, dunst, Neovim, подсветка железа |
-| **Сессия** | `hypr-session`: watcher, снимок окон и фоновых процессов, вопрос при входе и восстановление после ребута |
-| **Терминалы** | kitty и foot |
-| **GPU** | AMD amdgpu (по умолчанию), NVIDIA/Intel — автоопределение; мониторинг, PCIe-линк, watcher ошибок |
-| **Прочее** | rofi, dunst, wlogout, btop, cava, yazi, neovim (LazyVim), zsh + starship |
+---
 
 ## Быстрая установка
 
@@ -30,7 +19,7 @@
 sudo pacman -S --needed git rsync base-devel
 
 # 2. Клонировать репозиторий
-git clone https://github.com/mrdemonok486-max/omegonel.git ~/storage/omegonel
+git clone https://github.com/thr0nel/omegonel.git ~/storage/omegonel
 
 # 3. Запустить интерактивный установщик
 cd ~/storage/omegonel
@@ -60,6 +49,23 @@ cd ~/storage/omegonel
 ./install.sh --uninstall     # восстановить из резервной копии
 ```
 
+---
+
+## Что внутри
+
+| Компонент | Что настроено |
+|---|---|
+| **Hyprland** | Lua-конфиг, мониторы, правила окон, анимации, автозапуск |
+| **Waybar** | 8 «таблеток» по 28 px: нагрузка CPU/GPU, часы, раскладка, уведомления, рабочие столы, плеер, громкость, сеть, питание |
+| **Quickshell** | Единый `desktop`: уведомления и история, OSD громкости, календарь, таблетки нагрузки/раскладки + выбор обоев (картинки и видео) |
+| **Тема** | Единый `theme.jsonc` → Waybar, foot, kitty, starship, cava, fastfetch, dunst, Neovim, подсветка железа |
+| **Сессия** | `hypr-session`: watcher, снимок окон и фоновых процессов, вопрос при входе и восстановление после ребута |
+| **Терминалы** | kitty и foot |
+| **GPU** | AMD amdgpu (по умолчанию), NVIDIA/Intel — автоопределение; мониторинг, PCIe-линк, watcher ошибок |
+| **Прочее** | rofi, dunst, wlogout, btop, cava, yazi, neovim (LazyVim), zsh + starship |
+
+---
+
 ## AMD GPU
 
 Сборка рассчитана на `amdgpu` + Mesa/RADV и ставит:
@@ -88,6 +94,8 @@ vulkaninfo --summary | grep -E 'GPU|driverName'
 omegonel monitors
 ```
 
+---
+
 ## После установки
 
 1. Заполните секреты:
@@ -110,6 +118,8 @@ omegonel monitors
    omegonel commands
    ```
 
+---
+
 ## Команда `omegonel`
 
 ```bash
@@ -131,6 +141,8 @@ omegonel path | edit            # репозиторий
 ```
 
 Полный список: [`docs/COMMANDS.md`](docs/COMMANDS.md).
+
+---
 
 ## Кейбинды (кратко)
 
@@ -161,6 +173,8 @@ omegonel path | edit            # репозиторий
 
 Полная таблица: [`docs/KEYBINDS.md`](docs/KEYBINDS.md).
 
+---
+
 ## Waybar
 
 Бар собран из отдельных «таблеток» высотой **28 px** (кружок активного стола —
@@ -178,6 +192,8 @@ omegonel path | edit            # репозиторий
 
 Подробно: [`docs/WAYBAR.md`](docs/WAYBAR.md).
 
+---
+
 ## Quickshell
 
 Один процесс `qs -c desktop` объединяет панель уведомлений с историей, OSD
@@ -187,6 +203,8 @@ omegonel path | edit            # репозиторий
 восстанавливаются при входе.
 
 Подробно: [`docs/QUICKSHELL.md`](docs/QUICKSHELL.md).
+
+---
 
 ## Восстановление окон после ребута
 
@@ -206,6 +224,8 @@ hypr-session restore    # восстановить вручную
 Настройки: `~/.config/hypr-session-restore/`.
 
 Подробно: [`docs/SESSION-RESTORE.md`](docs/SESSION-RESTORE.md).
+
+---
 
 ## Тема
 
@@ -231,6 +251,8 @@ devicetheming on|off|status|restore   # подсветка платы/кулер
 
 Подробно: [`docs/THEMING.md`](docs/THEMING.md).
 
+---
+
 ## Структура репозитория
 
 ```
@@ -245,6 +267,8 @@ omegonel/
 ├── docs/                   # INSTALL, KEYBINDS, COMMANDS, SYSTEM, ...
 └── scripts/                # backup / diff / doctor / gen-monitors / gpu-info
 ```
+
+---
 
 ## Система
 
@@ -266,6 +290,8 @@ Rice снят на старом железе:
 Подробности: [`docs/SYSTEM.md`](docs/SYSTEM.md),
 [`system/system-info.md`](system/system-info.md).
 
+---
+
 ## Полезные мелочи
 
 * `Super + Home` переключает компактную и полную таблетку нагрузки.
@@ -276,6 +302,8 @@ Rice снят на старом железе:
 * `omegonel backup` вырезает API-ключи и секрет прокси; перед коммитом
   дополнительно проверяет репозиторий на утечки.
 * `gpu-watch` снимает отчёт при ошибках `amdgpu`/NVIDIA в журнале ядра.
+
+---
 
 ## Лицензия
 
