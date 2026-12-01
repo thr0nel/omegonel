@@ -96,7 +96,7 @@
     },
 
     // Сеть: иконка Wi-Fi/кабеля, состояние обновляется каждые 2 секунды.
-    // ЛКМ/ПКМ открывают меню NetworkManager на базе rofi.
+    // ЛКМ/ПКМ открывают попап управления сетью в Quickshell.
     "custom/network": {
         "exec": "~/.config/waybar/scripts/network.sh",
         "return-type": "json",
@@ -104,8 +104,8 @@
         "signal": 7,
         "format": "{}",
         "tooltip": true,
-        "on-click": "~/.config/waybar/scripts/network_menu.sh",
-        "on-click-right": "~/.config/waybar/scripts/network_menu.sh"
+        "on-click": "qs ipc -c desktop call network toggle",
+        "on-click-right": "qs ipc -c desktop call network toggle"
     },
 
     "custom/power": {

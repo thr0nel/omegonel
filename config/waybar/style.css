@@ -274,7 +274,9 @@ window#waybar {
     background-color: @network_bg;
     color: @network_fg;
     font-size: 14px;
-    padding: 0 12px;
+    /* Глиф сети уже своего символа и уезжает вправо — центрируем
+       несимметричными отступами, как у кнопки питания. */
+    padding: 0 13.5px 0 10.5px;
 }
 
 #custom-network.off {
@@ -288,7 +290,8 @@ window#waybar {
 #custom-power {
     background-color: @power_bg;
     color: @power_fg;
-    margin-right: 0;
+    /* Такой же отступ от правого края, как у левой таблетки (6px). */
+    margin-right: 6px;
     padding: 0 15.5px 0 12.5px;
 }
 

@@ -9,6 +9,7 @@ import "calendarpopup"
 import "sysinfooverlay"
 import "langoverlay"
 import "notificationpanel"
+import "networkpopup"
 
 Scope {
     VolumeOsd {}
@@ -16,4 +17,5 @@ Scope {
     SysinfoOverlay {}
     LangOverlay {}
     NotificationPanel {}
+    NetworkPopup {}
 }
