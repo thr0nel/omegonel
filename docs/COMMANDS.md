@@ -78,8 +78,9 @@ omegonel path | edit       # репозиторий
   `now-playing.sh`, `password-cursor.sh`;
 * `config/waybar/scripts/` — `sysinfo.sh`, `sysinfo_toggle.sh`,
   `sysinfo_overlay.sh`, `gpu-common.sh`, `gpu_usage.sh`, `lang.py`,
-  `clock_pill.py`, `notifications.sh`, `mpris*.sh`, `theme.py`,
-  `theme_wallpaper_toggle.sh`, `toggle-gammastep`, `workspace_apps.py`;
+  `network.sh`, `network_menu.sh`, `clock_pill.py`, `notifications.sh`,
+  `mpris*.sh`, `theme.py`, `theme_wallpaper_toggle.sh`, `toggle-gammastep`,
+  `workspace_apps.py`;
 * `config/quickshell/hyprquickpaper/` — `cache.sh`, `commands.sh`,
   `restore.sh`;
 * `scripts/` — обслуживание репозитория: `backup.sh`, `diff.sh`, `doctor.sh`,

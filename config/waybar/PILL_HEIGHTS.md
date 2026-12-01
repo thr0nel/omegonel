@@ -34,6 +34,7 @@
 | Центральная таблетка (столы + звук) | `.modules-center` | **28 px** | `margin: 3px 0`, `padding: 1px 12px`, `min-height: 26px` → 26 + 2 = 28 |
 | Плеер | `#custom-mpris` | **28 px** | общее правило правых таблеток, `min-height: 28px`, вертикальный padding 0 |
 | Громкость | `#pulseaudio` | **28 px** | то же правило |
+| Сеть | `#custom-network` | **28 px** | общее правило правых таблеток, иконка Wi-Fi/кабеля |
 | Питание | `#custom-power` | **28 px** | то же правило, несимметричный горизонтальный padding |
 | Индикатор нагрузки (full) | `#custom-sysinfo.full-cpu` / `.full-gpu` | **28 px** | `min-height: 26px` + рамка 1 px сверху/снизу = 28 |
 | Кружок активного стола | `#workspaces button.active label` | **24 px** | вложен в `.modules-center`: 26 px контента − 2 × 1 px margin кнопки = 24 |

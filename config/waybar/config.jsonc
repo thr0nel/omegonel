@@ -12,7 +12,7 @@
 
     "modules-left": ["custom/sysinfo", "custom/clock", "custom/lang"],
     "modules-center": ["custom/notifications", "ext/workspaces", "custom/audio_toggle"],
-    "modules-right": ["custom/mpris", "pulseaudio", "custom/power"],
+    "modules-right": ["custom/mpris", "pulseaudio", "custom/network", "custom/power"],
 
     "custom/sysinfo": {
         "exec": "~/.config/waybar/scripts/sysinfo.sh",
@@ -93,6 +93,19 @@
         "tooltip": false,
         "on-click": "",
         "on-click-right": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
+    },
+
+    // Сеть: иконка Wi-Fi/кабеля, состояние обновляется каждые 2 секунды.
+    // ЛКМ/ПКМ открывают меню NetworkManager на базе rofi.
+    "custom/network": {
+        "exec": "~/.config/waybar/scripts/network.sh",
+        "return-type": "json",
+        "interval": 2,
+        "signal": 7,
+        "format": "{}",
+        "tooltip": true,
+        "on-click": "~/.config/waybar/scripts/network_menu.sh",
+        "on-click-right": "~/.config/waybar/scripts/network_menu.sh"
     },
 
     "custom/power": {

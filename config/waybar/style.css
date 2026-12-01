@@ -202,13 +202,14 @@ window#waybar {
     opacity: 0.7;
 }
 
-/* RIGHT — три отдельные таблетки, как слева:
-   плеер, громкость и питание живут в своих пилюлях. */
+/* RIGHT — отдельные таблетки, как слева:
+   плеер, громкость, сеть и питание живут в своих пилюлях.
+   Правый край прижат к экрану: внешнего отступа у контейнера нет. */
 .modules-right {
     background-color: transparent;
     /* вертикальные отступы заданы у самих таблеток, иначе высота
        контейнера складывается с ними и бар становится выше левого */
-    margin: 0 40px 0 0;
+    margin: 0;
     padding: 0;
 }
 .modules-right * {
@@ -219,6 +220,7 @@ window#waybar {
 /* Module spacing + единый размер шрифта у всех элементов */
 #pulseaudio,
 #custom-mpris,
+#custom-network,
 #custom-power,
 #custom-audio_toggle {
     font-size: 12px;
@@ -229,6 +231,7 @@ window#waybar {
 /* Общая форма таблеток справа — как у индикаторов слева */
 #custom-mpris,
 #pulseaudio,
+#custom-network,
 #custom-power {
     border-radius: 99px;
     margin: 3px 0;
@@ -263,6 +266,20 @@ window#waybar {
 #pulseaudio {
     background-color: @audio_bg;
     color: @audio_fg;
+}
+
+/* Сеть — иконка Wi-Fi или кабеля. Цвет акцента темы, при отсутствии
+   подключения таблетка становится полупрозрачной. */
+#custom-network {
+    background-color: @network_bg;
+    color: @network_fg;
+    font-size: 14px;
+    padding: 0 12px;
+}
+
+#custom-network.off {
+    background-color: @network_off_bg;
+    color: @network_off_fg;
 }
 
 /* Power — вторая акцентная таблетка.
@@ -356,13 +373,15 @@ tooltip label {
    иначе центральная плашка «дёргается» по ширине при наведении. */
 #pulseaudio,
 #custom-mpris,
-#custom-audio_toggle {
+#custom-audio_toggle,
+#custom-network {
     transition: opacity 0.15s ease;
 }
 
 #pulseaudio:hover,
 #custom-mpris:hover,
-#custom-audio_toggle:hover {
+#custom-audio_toggle:hover,
+#custom-network:hover {
     opacity: 0.7;
 }
 

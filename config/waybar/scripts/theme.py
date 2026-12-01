@@ -1272,6 +1272,9 @@ def apply_wallpaper_theme(colors: dict, primary: str, secondary: str) -> None:
     colors["audio"]["bg"] = secondary
     colors["audio"]["fg"] = contrast_fg(secondary)
 
+    colors["network"]["bg"] = primary
+    colors["network"]["fg"] = contrast_fg(primary)
+
     colors["power"]["bg"] = secondary
     colors["power"]["fg"] = contrast_fg(secondary)
 

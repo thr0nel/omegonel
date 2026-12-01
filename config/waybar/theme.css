@@ -42,6 +42,11 @@
 @define-color audio_bg #e0e0e0;
 @define-color audio_fg #141414;
 
+@define-color network_bg #e0e0e0;
+@define-color network_fg #141414;
+@define-color network_off_bg rgba(255, 255, 255, 0.12);
+@define-color network_off_fg #ffffff;
+
 @define-color power_bg #e0e0e0;
 @define-color power_fg #141414;
 

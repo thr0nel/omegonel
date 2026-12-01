@@ -47,11 +47,14 @@ PanelWindow {
     Theme { id: theme }
 
     // Иконки Nerd Font: CPU, GPU, RAM, термометр.
-    // Глифы вне BMP записаны суррогатными парами (как в sysinfo.sh).
+    // Глифы вне BMP записаны суррогатными парами (как в sysinfo.sh):
+    //   CPU  U+F035B, GPU U+F0FB2, RAM U+EFC5, TEMP U+F050F.
+    // В TEMP была опечатка в младшем суррогате (DF0F вместо DD0F) —
+    // она давала U+F070F (лупа) вместо термометра.
     readonly property string iconCpu: "\uDB80\uDF5B"
     readonly property string iconGpu: "\uDB83\uDFB2"
     readonly property string iconMem: "\uEFC5"
-    readonly property string iconTemp: "\uDB81\uDF0F"
+    readonly property string iconTemp: "\uDB81\uDD0F"
 
     function infoText() {
         const d = root.info
@@ -98,7 +101,9 @@ PanelWindow {
     Rectangle {
         id: pill
 
-        width: label.implicitWidth + 28
+        // Как у Waybar: 14 px padding с каждой стороны + 1 px рамки.
+        // Ширина = текст + 30, иначе оверлей на 2 px уже таблетки в баре.
+        width: label.implicitWidth + 30
         height: 28
         radius: 12
         color: theme.bg

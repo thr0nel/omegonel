@@ -130,20 +130,53 @@ KEYMAP_CODES = {
 
 
 def hypr_socket_path() -> Path | None:
-    """Путь к IPC-сокету текущего экземпляра Hyprland."""
-    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
-    if not sig:
-        return None
+    """Путь к IPC-сокету текущего экземпляра Hyprland.
 
-    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-    candidates = [
-        Path(runtime) / "hypr" / sig / ".socket.sock",  # новые версии
-        Path("/tmp/hypr") / sig / ".socket.sock",       # старые версии
-    ]
+    При старте сессии Waybar может унаследовать пустой или устаревший
+    HYPRLAND_INSTANCE_SIGNATURE (например, после перезапуска Hyprland).
+    Поэтому, если по переменной сокета нет, ищем самый свежий сокет в
+    стандартных каталогах. Иначе индикатор раскладки «замирает» до
+    перезапуска Waybar.
+    """
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+    bases = [runtime / "hypr", Path("/tmp/hypr")]
+
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    if sig:
+        candidates = [
+            runtime / "hypr" / sig / ".socket.sock",  # новые версии
+            Path("/tmp/hypr") / sig / ".socket.sock",  # старые версии
+        ]
+        for path in candidates:
+            if path.exists():
+                return path
+
+    # Переменная пустая/устаревшая — ищем самый свежий сокет.
+    candidates = []
+    for base in bases:
+        try:
+            sockets = sorted(
+                base.glob("*/.socket.sock"),
+                key=lambda path: path.stat().st_mtime,
+                reverse=True,
+            )
+        except OSError:
+            continue
+        candidates.extend(sockets)
+
     for path in candidates:
         if path.exists():
             return path
     return None
+
+
+def hypr_env() -> dict[str, str]:
+    """Окружение для hyprctl: подставляем сигнатуру найденного сокета."""
+    env = os.environ.copy()
+    path = hypr_socket_path()
+    if path is not None:
+        env["HYPRLAND_INSTANCE_SIGNATURE"] = path.parent.name
+    return env
 
 
 def hypr_request(command: str) -> str | None:
@@ -177,7 +210,7 @@ def hypr_devices() -> dict | None:
         try:
             result = subprocess.run(
                 ["hyprctl", "devices", "-j"],
-                capture_output=True, text=True, timeout=1,
+                capture_output=True, text=True, timeout=1, env=hypr_env(),
             )
         except (OSError, subprocess.SubprocessError):
             return None
@@ -215,14 +248,21 @@ def find_keyboard(devices: dict, cached_name: str | None = None) -> dict | None:
 
     by_name = {kb.get("name"): kb for kb in keyboards}
 
-    # Уже выбранная клавиатура жива — держимся за неё: флаг main в Hyprland
-    # перескакивает на служебные устройства при массовом переключении.
-    if cached_name and cached_name in by_name:
-        return by_name[cached_name]
-
+    # Главную клавиатуру проверяем ПЕРВОЙ и каждый раз заново. В Hyprland
+    # флаг main может переехать на другое устройство уже после старта
+    # сессии (USB-клавиатура определяется позже). Если закешировать
+    # случайное устройство, индикатор навсегда замирает на его раскладке —
+    # именно это происходило после перезагрузки до перезапуска Waybar.
     main = next((kb for kb in keyboards if kb.get("main")), None)
     if main is not None and not is_pseudo_keyboard(main.get("name") or ""):
         return main
+
+    # main — служебное устройство (кнопка питания, HDMI-CEC, мультимедиа).
+    # Тогда держимся за уже выбранную настоящую клавиатуру.
+    if cached_name and cached_name in by_name:
+        cached = by_name[cached_name]
+        if not is_pseudo_keyboard(cached.get("name") or ""):
+            return cached
 
     for keyboard in keyboards:
         name = keyboard.get("name") or ""
@@ -311,7 +351,7 @@ def toggle_layout(device_name: str | None) -> None:
     target = device_name or "all"
     subprocess.run(
         ["hyprctl", "switchxkblayout", target, "next"],
-        capture_output=True, timeout=2,
+        capture_output=True, timeout=2, env=hypr_env(),
     )
 
 
