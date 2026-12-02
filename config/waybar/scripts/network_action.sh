@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ~/.config/waybar/scripts/network_action.sh
 #
-# Выполняет действие из Quickshell-попапа сети (networkpopup).
+# Выполняет действие из Quickshell-центра управления (controlcenter).
 # Аргумент 1 — строка action из network_items.py, аргумент 2 — пароль
 # (только для connectpw:). После действия просит Waybar обновить пилюлю.
 set -u

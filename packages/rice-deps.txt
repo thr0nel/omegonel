@@ -44,6 +44,8 @@ xf86-video-amdgpu
 nvtop
 gammastep
 brightnessctl
+# monbright: яркость монитора по DDC/CI через i2ctransfer
+i2c-tools
 
 # --- Wayland / Hyprland -------------------------------------------------
 hyprland
@@ -113,4 +115,3 @@ papirus-icon-theme
 
 # --- опционально: подсветка --------------------------------------------
 # openrgb
-# i2c-tools

@@ -24,8 +24,10 @@ Waybar — главный бар rice. Он собран из независим
 │   ├── lang.py             # раскладка eng/rus
 │   ├── notifications.sh    # счётчик уведомлений Quickshell
 │   ├── network.sh          # Wi-Fi / кабель / нет сети
-│   ├── network_items.py    # данные для попапа сети
-│   ├── network_action.sh   # действия из попапа сети
+│   ├── network_items.py    # данные сети для центра управления
+│   ├── network_action.sh   # действия сети из центра управления
+│   ├── audio_devices.py    # список устройств вывода звука
+│   ├── audio_action.sh     # переключение устройства вывода
 │   ├── mpris.sh            # плеер с «дыханием» иконки
 │   ├── mpris_toggle.sh     # compact ↔ full
 │   ├── workspace_apps.py   # иконки приложений на номерах столов
@@ -47,8 +49,7 @@ Waybar — главный бар rice. Он собран из независим
 | center | `custom/audio_toggle` | иконка колонки/наушников | ЛКМ: переключить sink |
 | right | `custom/mpris` | автор (compact) или трек (full), пульсация иконки | ЛКМ: compact/full; СКМ/ПКМ: play-pause; колесо: next/prev |
 | right | `pulseaudio` | громкость | ПКМ: mute |
-| right | `custom/network` | иконка Wi-Fi / кабеля / «нет сети» | ЛКМ/ПКМ: меню NetworkManager |
-| right | `custom/power` | `⏻` | ЛКМ: wlogout |
+| right | `custom/control` | круглая кнопка `󰮫` | ЛКМ/ПКМ: центр управления (сеть, яркость, вывод звука, питание) |
 
 ## Как работает индикатор нагрузки
 
@@ -60,17 +61,29 @@ Waybar — главный бар rice. Он собран из независим
 * Пороги температуры: `< 55 °C` синий, `55–75 °C` белый, `≥ 75 °C` красный.
 * Переключение: ЛКМ или `Super + Home`.
 
-## Как работает индикатор сети
+## Центр управления
 
-`network.sh` раз в 2 секунды спрашивает NetworkManager через `nmcli` и
-печатает JSON для `custom/network`. Иконка выбирается так:
+Круглая кнопка `#custom-control` (`󰮫`) заменяет прежние отдельные таблетки
+сети и питания. По ЛКМ или ПКМ открывается Quickshell-карточка
+`controlcenter`:
 
-* кабель подключён — иконка Ethernet (приоритет выше Wi-Fi);
-* кабель не подключён, но есть Wi-Fi — иконка Wi-Fi;
-* подключения нет — приглушённая иконка «Wi-Fi off».
+```bash
+qs ipc -c desktop call control toggle
+```
 
-ЛКМ или ПКМ открывает Quickshell-попап `networkpopup` (`qs ipc -c desktop call network toggle`),
-оформленный как календарь. После действия таблетка обновляется сигналом `RTMIN+7`.
+Внутри:
+
+* сеть — список активных подключений и Wi-Fi сетей (`network_items.py`,
+  действия через `network_action.sh`), пароль защищённой сети вводится
+  прямо в карточке;
+* яркость — ползунок 0–100 %, чтение и запись через `monbright get` и
+  `monbright set <значение>` (DDC/CI);
+* вывод звука — выпадающий список sink'ов (`audio_devices.py`), выбор
+  переключает default sink и переносит играющие потоки (`audio_action.sh`);
+* питание — блокировка, выход, перезагрузка и выключение.
+
+У кнопки `tooltip: false`, поэтому при наведении подсказка не появляется.
+После действий сеть обновляется сигналом `RTMIN+7`, звук — `RTMIN+5`.
 
 ## Как работает индикатор раскладки
 
@@ -121,6 +134,7 @@ hyprctl layers -j | jq '.[] | select(.namespace=="waybar")'
 # проверить, что Quickshell отвечает
 qs ipc -c desktop call notifications count
 qs ipc -c desktop call calendar toggle
+qs ipc -c desktop call control toggle
 
 # логи Waybar
 journalctl --user -b | grep -i waybar
@@ -134,5 +148,7 @@ journalctl --user -b | grep -i waybar
 | нет цветов | не сгенерирован `theme.css` → `scripts/theme.py --reload` |
 | нет иконок на столах | `workspace_apps.py` не запущен (автозапуск в `hyprland.lua`) или нет Papirus |
 | пустые уведомления | не запущен `qs -d -c desktop` |
-| нет иконки сети | не установлен `networkmanager`/`nmcli` или не запущен NetworkManager |
+| в центре управления пусто в разделе сети | не установлен `networkmanager`/`nmcli` или не запущен NetworkManager |
+| ползунок яркости не двигает монитор | нет `i2c-tools`/прав на `/dev/i2c-*` или монитор не отвечает по DDC/CI (проверьте `monbright get`) |
+| в списке вывода звука пусто | не установлен `pactl` (pipewire-pulse) или нет активных sink'ов |
 | раскладка «замерла» после ребута | обновлённый `lang.py` сам подхватывает новую main-клавиатуру; перезапустите Waybar |

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Данные для Quickshell-попапа управления сетью (networkpopup).
+"""Данные для Quickshell-центра управления (controlcenter).
 
-Печатает один JSON-объект для NetworkPopup.qml:
+Печатает один JSON-объект для ControlCenter.qml:
     {"ok": bool, "wifi": bool, "wifi_enabled": bool,
      "status": "...", "items": [ {action,label,sub,icon,kind,...}, ... ]}
 

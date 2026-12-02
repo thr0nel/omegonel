@@ -127,7 +127,9 @@ systemctl --user status pipewire wireplumber
 
 ## RGB и подсветка
 
-* `OpenRGB`, `i2c-tools` — опционально (`--with-rgb`).
+* `OpenRGB` — опционально (`--with-rgb`).
+* `i2c-tools` ставится всегда: он нужен `monbright` для яркости монитора
+  по DDC/CI (`i2ctransfer`).
 * `devicetheming` синхронизирует цвет LED с акцентом темы.
 * Калибровка из старой машины (`config/devicetheming/calibration.json`)
   **не копируется по умолчанию**: она привязана к конкретной плате/кулеру.

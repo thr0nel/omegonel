@@ -38,6 +38,7 @@ omegonel path | edit       # репозиторий
 | `devicetheming calibrate` | калибровка white point для своего железа |
 | `screenshot-area` | скриншот области без курсора → буфер (`Print`) |
 | `cliphist-rofi` | история буфера с превью картинок (`Super+V`) |
+| `monbright get\|set N\|up\|down` | яркость монитора по DDC/CI (`set 80` — абсолютное значение) |
 | `tty-clock` | обёртка над `tty-clock` с флагами rice |
 
 ## GPU и диагностика
@@ -78,7 +79,8 @@ omegonel path | edit       # репозиторий
   `now-playing.sh`, `password-cursor.sh`;
 * `config/waybar/scripts/` — `sysinfo.sh`, `sysinfo_toggle.sh`,
   `sysinfo_overlay.sh`, `gpu-common.sh`, `gpu_usage.sh`, `lang.py`,
-  `network.sh`, `network_items.py`, `network_action.sh`, `clock_pill.py`, `notifications.sh`,
+  `network.sh`, `network_items.py`, `network_action.sh`, `audio_devices.py`,
+  `audio_action.sh`, `clock_pill.py`, `notifications.sh`,
   `mpris*.sh`, `theme.py`, `theme_wallpaper_toggle.sh`, `toggle-gammastep`,
   `workspace_apps.py`;
 * `config/quickshell/hyprquickpaper/` — `cache.sh`, `commands.sh`,

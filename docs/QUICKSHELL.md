@@ -5,7 +5,7 @@ Quickshell отвечает за панели и оверлеи, которые 
 
 | Конфиг | Запуск | Что делает |
 |---|---|---|
-| `desktop` | `qs -n -d -c desktop` | уведомления и история, OSD громкости, календарь, таблетки нагрузки и раскладки |
+| `desktop` | `qs -n -d -c desktop` | уведомления и история, OSD громкости, календарь, центр управления, таблетки нагрузки и раскладки |
 | `hyprquickpaper` | `quickshell -n -c hyprquickpaper` | выбор обоев (картинки и видео) |
 
 `desktop` — единый процесс: все компоненты лежат в подкаталогах и
@@ -20,6 +20,7 @@ Quickshell отвечает за панели и оверлеи, которые 
 ├── notificationpanel/   # панель уведомлений, история, всплывающие тосты
 ├── volumeosd/           # OSD громкости (PipeWire)
 ├── calendarpopup/       # календарь по клику на часы
+├── controlcenter/       # сеть, яркость, вывод звука и питание
 ├── sysinfooverlay/      # раскрытая таблетка нагрузки поверх фуллскрина
 └── langoverlay/         # таблетка eng/rus поверх фуллскрина
 ```
@@ -116,13 +117,26 @@ qs list
 # проверить, что desktop отвечает
 qs ipc -c desktop call notifications count
 qs ipc -c desktop call calendar toggle
+qs ipc -c desktop call control toggle
 ```
 
-## Меню сети (`networkpopup`)
+## Центр управления (`controlcenter`)
 
-Всплывающая карточка под правой таблеткой сети, оформленная в стиле календаря.
-Вызывается из Waybar командой `qs ipc -c desktop call network toggle`.
+Всплывающая карточка под правой круглой кнопкой `󰮫`, оформленная в стиле
+календаря. Вызывается из Waybar командой:
 
-* Читает список подключений и Wi-Fi сетей из `waybar/scripts/network_items.py`;
-* Выполняет подключение/отключение и переключает радио через `waybar/scripts/network_action.sh`;
-* Для защищённых Wi-Fi сетей без сохранённого профиля запрашивает пароль прямо внутри карточки.
+```bash
+qs ipc -c desktop call control toggle
+```
+
+* сеть: читает подключения и Wi-Fi сети из `waybar/scripts/network_items.py`,
+  выполняет действия через `network_action.sh`; для защищённых сетей без
+  сохранённого профиля пароль вводится прямо в карточке;
+* яркость: ползунок 0–100 %, читает `monbright get` и пишет
+  `monbright set <значение>` (DDC/CI);
+* вывод звука: список sink'ов из `waybar/scripts/audio_devices.py`,
+  переключение через `audio_action.sh` (default sink + перенос потоков);
+* питание: блокировка, выход, перезагрузка и выключение.
+
+IPC также доступны `control open`, `control close`, `control refresh` и
+`control brightness <0–100>`.

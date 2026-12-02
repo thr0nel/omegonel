@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # ~/.config/waybar/scripts/network.sh
 #
-# Индикатор сети для Waybar: иконка Wi-Fi, кабеля или «нет сети».
-# Печатает JSON для custom/network (return-type: "json").
+# Индикатор сети: иконка Wi-Fi, кабеля или «нет сети».
+# Печатает JSON для скриптов/панелей, которым нужно состояние сети.
 #
-# Клик по таблетке открывает меню NetworkManager:
-# ~/.config/waybar/scripts/network_menu.sh (rofi + nmcli).
+# В Waybar отдельной таблетки сети больше нет: индикатор и меню
+# объединены в центр управления (custom/control → controlcenter).
 
 set -u
 

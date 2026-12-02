@@ -313,6 +313,10 @@ hl.bind("XF86AudioPlay", hl.dsp.exec_cmd("playerctl play-pause"), { locked = tru
 hl.bind("XF86AudioNext", hl.dsp.exec_cmd("playerctl next"), { locked = true })
 hl.bind("XF86AudioPrev", hl.dsp.exec_cmd("playerctl previous"), { locked = true })
 
+-- Яркость монитора по DDC/CI (monbright — обёртка с повторами)
+hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd(home .. "/.local/bin/monbright up 5"), { locked = true })
+hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd(home .. "/.local/bin/monbright down 5"), { locked = true })
+
 -- ----------------------------------------------------------------------------
 -- 10. ПРАВИЛА ОКОН И СЛОЁВ
 -- ----------------------------------------------------------------------------

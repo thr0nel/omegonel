@@ -12,7 +12,7 @@
 
     "modules-left": ["custom/sysinfo", "custom/clock", "custom/lang"],
     "modules-center": ["custom/notifications", "ext/workspaces", "custom/audio_toggle"],
-    "modules-right": ["custom/mpris", "pulseaudio", "custom/network", "custom/power"],
+    "modules-right": ["custom/mpris", "pulseaudio", "custom/control"],
 
     "custom/sysinfo": {
         "exec": "~/.config/waybar/scripts/sysinfo.sh",
@@ -95,23 +95,13 @@
         "on-click-right": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
     },
 
-    // Сеть: иконка Wi-Fi/кабеля, состояние обновляется каждые 2 секунды.
-    // ЛКМ/ПКМ открывают попап управления сетью в Quickshell.
-    "custom/network": {
-        "exec": "~/.config/waybar/scripts/network.sh",
-        "return-type": "json",
-        "interval": 2,
-        "signal": 7,
-        "format": "{}",
-        "tooltip": true,
-        "on-click": "qs ipc -c desktop call network toggle",
-        "on-click-right": "qs ipc -c desktop call network toggle"
-    },
-
-    "custom/power": {
-        "format": "⏻",
+    // Центр управления: сеть, яркость, вывод звука и питание в одной
+    // круглой кнопке. Подсказка при наведении отключена.
+    "custom/control": {
+        "format": "󰮫",
         "tooltip": false,
-        "on-click": "pgrep -x wlogout >/dev/null || wlogout -b 1 -c 20 -r 20 -m 80"
+        "on-click": "qs ipc -c desktop call control toggle",
+        "on-click-right": "qs ipc -c desktop call control toggle"
     }
 }
 

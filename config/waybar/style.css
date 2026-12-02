@@ -203,7 +203,7 @@ window#waybar {
 }
 
 /* RIGHT — отдельные таблетки, как слева:
-   плеер, громкость, сеть и питание живут в своих пилюлях.
+   плеер, громкость и центр управления живут в своих пилюлях.
    Правый край прижат к экрану: внешнего отступа у контейнера нет. */
 .modules-right {
     background-color: transparent;
@@ -220,8 +220,7 @@ window#waybar {
 /* Module spacing + единый размер шрифта у всех элементов */
 #pulseaudio,
 #custom-mpris,
-#custom-network,
-#custom-power,
+#custom-control,
 #custom-audio_toggle {
     font-size: 12px;
     padding: 0 6px;
@@ -231,8 +230,7 @@ window#waybar {
 /* Общая форма таблеток справа — как у индикаторов слева */
 #custom-mpris,
 #pulseaudio,
-#custom-network,
-#custom-power {
+#custom-control {
     border-radius: 99px;
     margin: 3px 0;
     /* Вертикальный padding убран, высота задана явно (эталон 28px) */
@@ -268,31 +266,15 @@ window#waybar {
     color: @audio_fg;
 }
 
-/* Сеть — иконка Wi-Fi или кабеля. Цвет акцента темы, при отсутствии
-   подключения таблетка становится полупрозрачной. */
-#custom-network {
-    background-color: @network_bg;
-    color: @network_fg;
-    font-size: 14px;
-    /* Глиф сети уже своего символа и уезжает вправо — центрируем
-       несимметричными отступами, как у кнопки питания. */
-    padding: 0 13.5px 0 10.5px;
-}
-
-#custom-network.off {
-    background-color: @network_off_bg;
-    color: @network_off_fg;
-}
-
-/* Power — вторая акцентная таблетка.
-   Глиф питания шире своего символа и уезжает вправо, поэтому
-   компенсируем это несимметричными отступами. */
-#custom-power {
+/* Центр управления — круглая кнопка 28×28.
+   Глиф 󰮫 занимает 14px, по 7px padding слева/справа дают ровный круг. */
+#custom-control {
     background-color: @power_bg;
     color: @power_fg;
-    /* Такой же отступ от правого края, как у левой таблетки (6px). */
     margin-right: 6px;
-    padding: 0 15.5px 0 12.5px;
+    padding: 0 7px;
+    min-width: 14px;
+    font-size: 14px;
 }
 
 /* Clock — отдельная пилюля сразу справа от индикатора нагрузки.
@@ -377,14 +359,14 @@ tooltip label {
 #pulseaudio,
 #custom-mpris,
 #custom-audio_toggle,
-#custom-network {
+#custom-control {
     transition: opacity 0.15s ease;
 }
 
 #pulseaudio:hover,
 #custom-mpris:hover,
 #custom-audio_toggle:hover,
-#custom-network:hover {
+#custom-control:hover {
     opacity: 0.7;
 }
 
