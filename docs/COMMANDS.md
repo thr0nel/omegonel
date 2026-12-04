@@ -68,7 +68,7 @@ omegonel path | edit       # репозиторий
 |---|---|
 | `fastfetch` | fastfetch с PNG-иконкой (sixel/kitty) |
 | `fasticon путь.png` | заменить иконку fastfetch |
-| `tg-ws-proxy` | запуск `tg-ws-proxy-cli` с секретом из `secrets.env` |
+| `tg-ws-proxy` | запуск MTProto-прокси: `tg-ws-proxy-cli` (порт/секрет из `secrets.env`) или GUI-сборки `tg-ws-proxy` |
 | `warpdef onlyyt\|normal\|status` | режимы Cloudflare WARP |
 | `laptop` | SSH к ноутбуку (обязателен `LAPTOP_HOST`, опционально `LAPTOP_USER`/`LAPTOP_KEY`) |
 | `accela` | запуск ACCELA AppImage |
@@ -76,7 +76,7 @@ omegonel path | edit       # репозиторий
 ## Служебные скрипты в конфигах
 
 * `config/hypr/scripts/` — `smart-close.sh`, `opacity.sh`, `togglefloat.sh`,
-  `now-playing.sh`, `password-cursor.sh`;
+  `now-playing.sh`, `password-cursor.sh`, `toggle_music.sh`;
 * `config/waybar/scripts/` — `sysinfo.sh`, `sysinfo_toggle.sh`,
   `sysinfo_overlay.sh`, `gpu-common.sh`, `gpu_usage.sh`, `lang.py`,
   `network.sh`, `network_items.py`, `network_action.sh`, `audio_devices.py`,

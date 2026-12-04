@@ -141,6 +141,10 @@ TG_WS_PROXY_PORT=8888
 `secrets.env` не попадает в git, читается `.zshrc` и обёрткой
 `~/.local/bin/tg-ws-proxy`, должен иметь права `600`.
 
+Обёртка поддерживает два варианта: `tg-ws-proxy-cli` (берёт порт и секрет
+из `secrets.env`) и GUI/tray-сборку `tg-ws-proxy` (AUR `tg-ws-proxy-bin`,
+читает свой `~/.config/TgWsProxy/config.json`).
+
 ## 7. Первый вход
 
 1. Перезайдите в Hyprland (или `hyprctl reload`).

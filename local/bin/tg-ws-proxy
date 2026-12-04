@@ -1,13 +1,38 @@
 #!/usr/bin/env bash
+# ============================================================================
+#  tg-ws-proxy — запуск локального MTProto-прокси
+# ============================================================================
+#  Поддерживает два варианта:
+#    * tg-ws-proxy-cli — консольная сборка, принимает --port/--secret;
+#    * tg-ws-proxy     — GUI/tray-сборка (AUR tg-ws-proxy-bin), читает
+#                        ~/.config/TgWsProxy/config.json.
+#  Секреты из ~/.config/omegonel/secrets.env нужны только CLI-сборке.
+# ============================================================================
 set -u
+
 SECRETS="${XDG_CONFIG_HOME:-$HOME/.config}/omegonel/secrets.env"
 if [[ -f "$SECRETS" ]]; then
     TG_WS_PROXY_SECRET="$(sed -nE 's/^TG_WS_PROXY_SECRET=(.*)$/\1/p' "$SECRETS" | tail -n1)"
     TG_WS_PROXY_PORT="$(sed -nE 's/^TG_WS_PROXY_PORT=(.*)$/\1/p' "$SECRETS" | tail -n1)"
 fi
-if [[ -z "${TG_WS_PROXY_SECRET:-}" ]]; then
-    notify-send -a tg-ws-proxy "tg-ws-proxy" "Не задан TG_WS_PROXY_SECRET в $SECRETS" 2>/dev/null || true
-    printf 'tg-ws-proxy: TG_WS_PROXY_SECRET не задан (%s)\n' "$SECRETS" >&2
-    exit 1
+
+if command -v tg-ws-proxy-cli >/dev/null 2>&1; then
+    if [[ -z "${TG_WS_PROXY_SECRET:-}" ]]; then
+        notify-send -a tg-ws-proxy "tg-ws-proxy" "Не задан TG_WS_PROXY_SECRET в $SECRETS" 2>/dev/null || true
+        printf 'tg-ws-proxy: TG_WS_PROXY_SECRET не задан (%s)\n' "$SECRETS" >&2
+        exit 1
+    fi
+    exec tg-ws-proxy-cli --port "${TG_WS_PROXY_PORT:-8888}" --secret "$TG_WS_PROXY_SECRET"
 fi
-exec tg-ws-proxy-cli --port "${TG_WS_PROXY_PORT:-8888}" --secret "$TG_WS_PROXY_SECRET"
+
+# ВАЖНО: не вызывать `tg-ws-proxy` через PATH — этот файл сам так называется
+# и лежит в ~/.local/bin, из-за чего получается рекурсивный запуск.
+for gui in /usr/bin/tg-ws-proxy /usr/local/bin/tg-ws-proxy; do
+    if [ -x "$gui" ]; then
+        exec "$gui"
+    fi
+done
+
+notify-send -a tg-ws-proxy "tg-ws-proxy" "Не найден ни tg-ws-proxy-cli, ни tg-ws-proxy" 2>/dev/null || true
+printf 'tg-ws-proxy: не найден ни tg-ws-proxy-cli, ни tg-ws-proxy\n' >&2
+exit 1

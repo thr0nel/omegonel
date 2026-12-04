@@ -109,13 +109,17 @@ systemctl --user status pipewire wireplumber
 * Тачпад: `natural_scroll = false`, `tap_to_click = true`.
 * Мышь: `sensitivity = 0.5`.
 * Курсор: `Inscryption-Cursor`, если установлен; иначе `Adwaita`
-  (проверяется в `hyprland.lua`).
+  (проверяется в `hyprland.lua`). `cursor:enable_hyprcursor = false`:
+  hyprcursor без явной темы может подхватить любую найденную тему, включая
+  пустую, и сделать курсор прозрачным.
 
 ## Сеть и прокси
 
 * `NetworkManager` + `nm-applet`.
 * `tg-ws-proxy` запускается из Hyprland через обёртку
-  `~/.local/bin/tg-ws-proxy`; секрет — в `secrets.env`.
+  `~/.local/bin/tg-ws-proxy`. Обёртка использует `tg-ws-proxy-cli`
+  (секрет/порт из `secrets.env`) или GUI/tray-сборку `tg-ws-proxy`
+  (свой `~/.config/TgWsProxy/config.json`).
 * `v2ray`, `warp-svc`, `zapret` — отдельные системные сервисы, в этот rice
   не входят.
 
