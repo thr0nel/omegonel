@@ -207,8 +207,10 @@ hl.bind(
 	hl.dsp.exec_cmd("pgrep -x rofi >/dev/null && pkill -x rofi || " .. home .. "/.local/bin/cliphist-rofi")
 )
 
--- Скриншот области
-hl.bind("Print", hl.dsp.exec_cmd(home .. "/.local/bin/screenshot-area"))
+-- Скриншоты (grim не рисует курсор, тема курсора не меняется)
+hl.bind("Print", hl.dsp.exec_cmd(home .. "/.local/bin/screenshot area"))
+hl.bind("SHIFT + Print", hl.dsp.exec_cmd(home .. "/.local/bin/screenshot screen"))
+hl.bind("ALT + Print", hl.dsp.exec_cmd(home .. "/.local/bin/screenshot window"))
 
 -- Плавающее окно: переключить, отцентрировать на 70% и изменить размер
 hl.bind(mainMod .. " + Space", function()

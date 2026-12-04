@@ -36,7 +36,7 @@ omegonel path | edit       # репозиторий
 | `devicetheming on\|off\|status\|restore` | подсветка платы/кулера/GPU через OpenRGB |
 | `devicetheming zones` | список устройств и зон OpenRGB |
 | `devicetheming calibrate` | калибровка white point для своего железа |
-| `screenshot-area` | скриншот области без курсора → буфер (`Print`) |
+| `screenshot [area\|screen\|full\|window]` | скриншоты без курсора → буфер и `~/Pictures/Screenshots` (`Print`, `Shift+Print`, `Alt+Print`) |
 | `cliphist-rofi` | история буфера с превью картинок (`Super+V`) |
 | `monbright get\|set N\|up\|down` | яркость монитора по DDC/CI (`set 80` — абсолютное значение) |
 | `tty-clock` | обёртка над `tty-clock` с флагами rice |

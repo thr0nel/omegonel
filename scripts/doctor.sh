@@ -13,8 +13,8 @@ hdr()  { printf '\n\033[1;36m== %s ==\033[0m\n' "$*"; }
 
 hdr "Команды"
 for c in hyprctl waybar qs rofi dunst foot kitty yazi starship fastfetch btop cava \
-         jq python3 playerctl cliphist wl-paste grim slurp hyprlock awww \
-         notify-send hypr-session theming accents cliphist-rofi screenshot-area; do
+         jq python3 playerctl cliphist wl-paste wl-copy grim slurp hyprlock awww \
+         notify-send hypr-session theming accents cliphist-rofi screenshot; do
     if command -v "$c" >/dev/null 2>&1; then ok "$c"; else bad "$c не найден"; fi
 done
 for c in mpvpaper openrgb nvtop grimblast wlogout; do

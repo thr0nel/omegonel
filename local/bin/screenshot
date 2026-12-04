@@ -1,0 +1,209 @@
+#!/usr/bin/env bash
+# ============================================================================
+#  screenshot — скриншоты Wayland без курсора
+# ============================================================================
+#  grim по умолчанию НЕ рисует курсор (флаг -c включает его). Поэтому
+#  никакие hyprctl setcursor / «пустые» темы не нужны: курсор не попадает
+#  в снимок сам по себе, а глобальная тема курсора не меняется.
+#
+#  Режимы:
+#    area    — выделение области (slurp), по умолчанию
+#    screen  — активный монитор
+#    full    — все мониторы одним изображением
+#    window  — активное окно
+#
+#  Результат: PNG в буфер обмена (wl-copy) и в ~/Pictures/Screenshots.
+# ============================================================================
+set -euo pipefail
+
+MODE="area"
+SAVE=1
+COPY=1
+QUIET=0
+OUT_DIR="${SCREENSHOT_DIR:-}"
+
+have() { command -v "$1" >/dev/null 2>&1; }
+die() { printf 'screenshot: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+    cat <<'EOF'
+screenshot — скриншоты Wayland без курсора
+
+Использование:
+  screenshot [режим] [флаги]
+
+Режимы:
+  area, region     выделить область (по умолчанию)
+  screen, monitor  активный монитор
+  full, all        все мониторы одним изображением
+  window, active   активное окно
+
+Флаги:
+  -d, --dir DIR    каталог для файлов (по умолчанию ~/Pictures/Screenshots)
+  -s, --save       сохранять файл (по умолчанию)
+  -S, --no-save    не сохранять файл
+  -c, --copy       копировать в буфер (по умолчанию)
+  -C, --no-copy    не копировать в буфер
+  -q, --quiet      без уведомления
+  -h, --help       эта справка
+
+Переменные окружения:
+  SCREENSHOT_DIR         каталог для файлов
+  SCREENSHOT_NO_SAVE=1   не сохранять файл
+  SCREENSHOT_NO_COPY=1   не копировать в буфер
+  SLURP_ARGS             дополнительные аргументы slurp
+
+Курсор в снимок не попадает: grim не захватывает его без флага -c.
+Тема и размер курсора при этом не меняются.
+EOF
+}
+
+while (($#)); do
+    case "$1" in
+        area|region)       MODE="area" ;;
+        screen|output|monitor) MODE="screen" ;;
+        full|all)          MODE="full" ;;
+        window|active)     MODE="window" ;;
+        -d|--dir)          shift; OUT_DIR="${1:?--dir требует каталог}" ;;
+        --dir=*)           OUT_DIR="${1#*=}" ;;
+        -s|--save)         SAVE=1 ;;
+        -S|--no-save)      SAVE=0 ;;
+        -c|--copy)         COPY=1 ;;
+        -C|--no-copy)      COPY=0 ;;
+        -q|--quiet)        QUIET=1 ;;
+        -h|--help)         usage; exit 0 ;;
+        --)                shift; break ;;
+        *)                 die "неизвестный аргумент: $1 (см. --help)" ;;
+    esac
+    shift
+done
+
+if [[ "${SCREENSHOT_NO_SAVE:-0}" == "1" ]]; then
+    SAVE=0
+fi
+if [[ "${SCREENSHOT_NO_COPY:-0}" == "1" ]]; then
+    COPY=0
+fi
+
+have grim || die "не найден grim"
+if [[ "$MODE" == "area" ]]; then
+    have slurp || die "не найден slurp (нужен для выделения области)"
+fi
+if (( COPY )) && ! have wl-copy; then
+    COPY=0
+fi
+if (( ! SAVE && ! COPY )); then
+    die "некуда сохранять: включите --save или установите wl-copy"
+fi
+
+slurp_args=(-b '#00000055' -c '#ffffffcc' -w 1)
+if [[ -n "${SLURP_ARGS:-}" ]]; then
+    read -r -a slurp_args <<< "$SLURP_ARGS"
+fi
+
+focused_output() {
+    if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] && have hyprctl && have jq; then
+        hyprctl monitors -j 2>/dev/null \
+            | jq -r '.[] | select(.focused == true) | .name' 2>/dev/null \
+            | head -n1 || true
+    elif [[ -n "${SWAYSOCK:-}" ]] && have swaymsg && have jq; then
+        swaymsg -t get_outputs -r 2>/dev/null \
+            | jq -r '.[] | select(.focused == true) | .name' 2>/dev/null \
+            | head -n1 || true
+    fi
+}
+
+active_window_geom() {
+    if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] && have hyprctl && have jq; then
+        hyprctl activewindow -j 2>/dev/null \
+            | jq -r 'select(.address != null and .address != "0x0") | "\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])"' 2>/dev/null \
+            | head -n1 || true
+    elif [[ -n "${SWAYSOCK:-}" ]] && have swaymsg && have jq; then
+        swaymsg -t get_tree -r 2>/dev/null \
+            | jq -r '.. | objects | select(.focused == true and .rect != null) | "\(.rect.x),\(.rect.y) \(.rect.width)x\(.rect.height)"' 2>/dev/null \
+            | head -n1 || true
+    fi
+}
+
+capture() {
+    local out="$1" geom output
+
+    case "$MODE" in
+        area)
+            if ! geom="$(slurp "${slurp_args[@]}")"; then
+                return 1
+            fi
+            [[ -n "$geom" ]] || return 1
+            grim -g "$geom" "$out"
+            ;;
+        screen)
+            output="$(focused_output)"
+            if [[ -n "$output" ]]; then
+                grim -o "$output" "$out"
+            else
+                grim "$out"
+            fi
+            ;;
+        full)
+            grim "$out"
+            ;;
+        window)
+            geom="$(active_window_geom)"
+            if [[ -z "$geom" ]]; then
+                have slurp || die "не удалось определить окно (нужен slurp)"
+                if ! geom="$(slurp "${slurp_args[@]}")"; then
+                    return 1
+                fi
+                [[ -n "$geom" ]] || return 1
+            fi
+            grim -g "$geom" "$out"
+            ;;
+    esac
+}
+
+tmp="$(mktemp "${TMPDIR:-/tmp}/screenshot-XXXXXX.png")"
+trap 'rm -f "$tmp"' EXIT
+
+# Отмена slurp (Esc) — тихий выход без файла и уведомления.
+capture "$tmp" || exit 0
+
+file=""
+if (( SAVE )); then
+    dir="${OUT_DIR:-${XDG_PICTURES_DIR:-$HOME/Pictures}/Screenshots}"
+    if mkdir -p "$dir" 2>/dev/null; then
+        file="$dir/$(date +%Y-%m-%d_%H-%M-%S)-$$.png"
+        install -m 0644 "$tmp" "$file"
+    else
+        printf 'screenshot: не удалось создать каталог %s\n' "$dir" >&2
+    fi
+fi
+
+if (( COPY )); then
+    if ! wl-copy --type image/png < "$tmp"; then
+        COPY=0
+        printf 'screenshot: wl-copy не смог забрать изображение\n' >&2
+    fi
+fi
+
+if (( SAVE )) && [[ -z "$file" ]] && (( ! COPY )); then
+    die "не удалось ни сохранить файл, ни скопировать в буфер"
+fi
+if [[ -n "$file" ]]; then
+    printf '%s\n' "$file"
+fi
+
+if (( ! QUIET )) && have notify-send; then
+    if [[ -n "$file" ]]; then
+        msg="Сохранено: ${file/#$HOME/~}"
+        if (( COPY )); then
+            msg="$msg · в буфере"
+        fi
+        notify-send -a screenshot \
+            -h string:x-canonical-private-synchronous:screenshot \
+            -i "$file" "Скриншот" "$msg" >/dev/null 2>&1 || true
+    else
+        notify-send -a screenshot \
+            -h string:x-canonical-private-synchronous:screenshot \
+            -i image-x-generic "Скриншот" "Скопировано в буфер" >/dev/null 2>&1 || true
+    fi
+fi
