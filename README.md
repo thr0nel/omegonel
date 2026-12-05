@@ -31,6 +31,8 @@ cd ~/storage/omegonel
 * показывает сводку системы и сам определяет GPU (AMD/NVIDIA/Intel);
 * предлагает поставить `gum` для красивого TUI;
 * ставит официальные пакеты, драйверы под вашу видеокарту и AUR-пакеты;
+* ставит `zsh`, `starship` и `fastfetch` и делает zsh оболочкой входа —
+  промт и приветствие работают сразу, без ручной настройки;
 * делает резервную копию старых конфигов в `~/.config-backups/omegonel-ДАТА/`;
 * копирует конфиги, `.zshrc` и **все кастомные команды** в `~/.local/bin`;
 * подставляет ваш `$HOME` вместо `/home/thronel`;
@@ -46,6 +48,7 @@ cd ~/storage/omegonel
 ./install.sh --dry-run       # посмотреть план
 ./install.sh --update        # после git pull, без пакетов
 ./install.sh --with-rgb      # OpenRGB + калибровка подсветки
+./install.sh --no-chsh       # не делать zsh оболочкой входа
 ./install.sh --uninstall     # восстановить из резервной копии
 ```
 

@@ -23,6 +23,7 @@
 #      -n, --dry-run      ничего не менять
 #      --config-only      синоним --no-packages
 #      --with-rgb         OpenRGB + калибровка подсветки (для своего железа)
+#      --no-chsh          не менять оболочку входа (zsh не станет основной)
 #      --no-tui           без gum, обычный вывод
 #      --clean            удалять файлы, которых больше нет в репозитории
 #      --force            синоним --yes (без вопросов)
@@ -51,6 +52,7 @@ DO_PACKAGES=1
 ASSUME_YES=0
 DRY_RUN=0
 WITH_RGB=0
+NO_CHSH=0
 NO_TUI=0
 CLEAN=0
 VERBOSE=0
@@ -69,6 +71,7 @@ for arg in "$@"; do
         --backup)          MODE=backup ;;
         --doctor)          MODE=doctor ;;
         --with-rgb)        WITH_RGB=1 ;;
+        --no-chsh)         NO_CHSH=1 ;;
         --no-tui)          NO_TUI=1 ;;
         --clean)           CLEAN=1 ;;
         --force)           ASSUME_YES=1 ;;
@@ -307,6 +310,59 @@ preflight() {
     fi
     if (( DRY_RUN )); then
         warn "Режим dry-run: файлы и пакеты не меняются"
+    fi
+}
+
+# ---------------------------------------------------------------------------
+#  Оболочка входа
+# ---------------------------------------------------------------------------
+# Конфиги ~/.zshrc, starship.toml и fastfetch имеют смысл только в zsh.
+# Без смены оболочки человек после установки открывает bash и не видит ни
+# промта starship, ни fastfetch. Поэтому zsh назначается оболочкой входа.
+set_default_shell() {
+    say "Оболочка по умолчанию"
+
+    if (( NO_CHSH )); then
+        info "пропущено (--no-chsh)"
+        return 0
+    fi
+
+    local zsh_bin="/usr/bin/zsh"
+    if [[ ! -x "$zsh_bin" ]]; then
+        if (( DO_PACKAGES )); then
+            warn "zsh не установлен — смена оболочки пропущена"
+        else
+            info "zsh не установлен: sudo pacman -S zsh starship fastfetch"
+        fi
+        return 0
+    fi
+
+    local target_user
+    target_user="${SUDO_USER:-$(id -un)}"
+    local current=""
+    current="$(getent passwd "$target_user" 2>/dev/null | cut -d: -f7 || true)"
+    if [[ "$current" == "$zsh_bin" ]]; then
+        ok "$target_user уже использует zsh"
+        return 0
+    fi
+
+    if (( DRY_RUN )); then
+        info "[dry-run] chsh -s $zsh_bin $target_user"
+        return 0
+    fi
+
+    # chsh принимает только оболочки из /etc/shells. На Arch zsh там есть,
+    # но на всякий случай добавляем строку, если её нет.
+    if ! grep -qx "$zsh_bin" /etc/shells 2>/dev/null; then
+        run $SUDO sh -c "printf '%s\n' '$zsh_bin' >> /etc/shells" || true
+    fi
+
+    if run $SUDO chsh -s "$zsh_bin" "$target_user" >/dev/null 2>&1; then
+        ok "zsh назначен оболочкой по умолчанию для $target_user"
+        info "новый терминал откроется уже в zsh; starship и fastfetch включатся сами"
+    else
+        warn "не удалось сменить оболочку автоматически"
+        info "вручную: sudo chsh -s $zsh_bin $target_user"
     fi
 }
 
@@ -794,6 +850,7 @@ do_install() {
     make_backup
     write_secrets
     copy_configs
+    set_default_shell
     install_wallpapers
     substitute_paths
     generate_monitors
@@ -807,12 +864,13 @@ ${C_GREEN}${C_BOLD}Ω omegonel установлен.${C_RESET}
 
   Что дальше:
     1. Заполните секреты:   ${C_BOLD}$SECRETS_FILE${C_RESET}
-    2. Перезайдите в Hyprland или выполните: hyprctl reload
-    3. Диагностика:         ${C_BOLD}omegonel doctor${C_RESET}
-    4. Кейбинды:            ${C_BOLD}omegonel keys${C_RESET}
-    5. Команды:             ${C_BOLD}omegonel commands${C_RESET}
-    6. Мониторы:            ${C_BOLD}omegonel monitors${C_RESET} (после входа)
-    7. GPU:                 ${C_BOLD}omegonel gpu${C_RESET}
+    2. Откройте новый терминал (zsh уже оболочка по умолчанию)
+    3. Перезайдите в Hyprland или выполните: hyprctl reload
+    4. Диагностика:         ${C_BOLD}omegonel doctor${C_RESET}
+    5. Кейбинды:            ${C_BOLD}omegonel keys${C_RESET}
+    6. Команды:             ${C_BOLD}omegonel commands${C_RESET}
+    7. Мониторы:            ${C_BOLD}omegonel monitors${C_RESET} (после входа)
+    8. GPU:                 ${C_BOLD}omegonel gpu${C_RESET}
 
   Резервная копия старых конфигов:
     $BACKUP_DIR
@@ -829,6 +887,7 @@ do_update() {
     make_backup
     write_secrets
     copy_configs
+    set_default_shell
     install_wallpapers
     substitute_paths
     generate_monitors
