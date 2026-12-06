@@ -27,6 +27,8 @@
 #      --doctor           диагностика
 #      --with-rgb         OpenRGB + калибровка подсветки
 #      --with-runecast    RuneCast: руны на рабочем столе + автозапуск
+#      --with-runecast-firefox  RuneCast для Firefox: поле рун на новой вкладке
+#                         и в новых окнах (включает --with-runecast)
 #      --with-shutdown    кинематографичное выключение (root helper, sudoers,
 #                         тихая командная строка ядра)
 #      --with-plymouth    чёрная тема Plymouth (вместе с --with-shutdown)
@@ -64,6 +66,7 @@ ASSUME_YES=0
 DRY_RUN=0
 WITH_RGB=0
 WITH_RUNECAST=0
+WITH_RUNECAST_FIREFOX=0
 WITH_SHUTDOWN=0
 WITH_PLYMOUTH=0
 WITH_AUTOLOGIN=0
@@ -111,6 +114,7 @@ usage() {
   ./install.sh --dry-run        показать план, ничего не менять
   ./install.sh --with-rgb       добавить OpenRGB и калибровку подсветки
   ./install.sh --with-runecast  установить RuneCast (руны на рабочем столе)
+  ./install.sh --with-runecast-firefox  RuneCast + расширение для Firefox
   ./install.sh --with-shutdown  кинематографичное выключение + тихий boot
   ./install.sh --with-plymouth  чёрный Plymouth (включает --with-shutdown)
   ./install.sh --with-autologin автологин SDDM + hyprlock после входа
@@ -139,6 +143,7 @@ for arg in "$@"; do
         --doctor)                  MODE=doctor; SKIP_MENU=1 ;;
         --with-rgb)                WITH_RGB=1 ;;
         --with-runecast)           WITH_RUNECAST=1 ;;
+        --with-runecast-firefox)   WITH_RUNECAST=1; WITH_RUNECAST_FIREFOX=1 ;;
         --with-shutdown)           WITH_SHUTDOWN=1 ;;
         --with-plymouth)           WITH_SHUTDOWN=1; WITH_PLYMOUTH=1 ;;
         --with-autologin)          WITH_AUTOLOGIN=1 ;;
@@ -2206,6 +2211,9 @@ show_completion() {
     if (( WITH_RUNECAST )); then
         printf '  RuneCast: %s (Win+D, автозапуск)\n' "$DATA_HOME/runecast" >&3
     fi
+    if (( WITH_RUNECAST_FIREFOX )); then
+        printf '  RuneCast Firefox: новая вкладка и новые окна\n' >&3
+    fi
     printf '  Дальше:  omegonel doctor · omegonel keys\n' >&3
 }
 
@@ -2249,8 +2257,22 @@ ask_reboot() {
     fi
 }
 
+ask_runecast_firefox() {
+    (( WITH_RUNECAST_FIREFOX )) && return 0
+    # Unattended installs only get the Firefox bridge when the explicit flag is
+    # passed: it changes the user's browser profile and launcher.
+    (( ASSUME_YES )) && return 0
+    (( INTERACTIVE )) || return 0
+    if ui_confirm "Установить RuneCast для Firefox — поле рун на новой вкладке и в новых окнах?" y; then
+        WITH_RUNECAST_FIREFOX=1
+    fi
+}
+
 maybe_choose_runecast() {
-    (( WITH_RUNECAST )) && return 0
+    if (( WITH_RUNECAST )); then
+        ask_runecast_firefox
+        return 0
+    fi
     # In unattended mode (--yes) do not add this optional component unless the
     # caller explicitly asked for it with --with-runecast.
     (( ASSUME_YES )) && return 0
@@ -2259,6 +2281,7 @@ maybe_choose_runecast() {
     [[ -x "$DATA_HOME/runecast/run.sh" ]] && default=y
     if ui_confirm "Включить RuneCast — сетка рун по Win+D (PySide6 + автозапуск)?" "$default"; then
         WITH_RUNECAST=1
+        ask_runecast_firefox
     fi
 }
 
@@ -2266,6 +2289,9 @@ install_runecast() {
     local src="$REPO_DIR/runecast" dest="$DATA_HOME/runecast"
     if (( DRY_RUN )); then
         printf '  RuneCast: %s → %s (venv, меню, автозапуск, Win+D)\n' "$src" "$dest"
+        if (( WITH_RUNECAST_FIREFOX )); then
+            printf '  RuneCast Firefox: %s/firefox/install.sh\n' "$dest"
+        fi
         return 0
     fi
     if [[ ! -d "$src" ]]; then
@@ -2286,6 +2312,18 @@ install_runecast() {
         return 0
     fi
     ok "RuneCast установлен в $dest, автозапуск и Win+D включены"
+
+    if (( WITH_RUNECAST_FIREFOX )); then
+        if [[ -x "$dest/firefox/install.sh" ]]; then
+            if ( cd "$dest/firefox" && ./install.sh >>"$LOG_FILE" 2>&1 ); then
+                ok "RuneCast для Firefox установлен (новая вкладка и новые окна)"
+            else
+                warn "RuneCast для Firefox: установка не удалась (см. $LOG_FILE)"
+            fi
+        else
+            warn "RuneCast для Firefox: не найден $dest/firefox/install.sh"
+        fi
+    fi
 }
 
 do_install() {
@@ -2464,7 +2502,7 @@ elif (( UI_TTY )); then
     banner
 fi
 
-log_line "selected: mode=$MODE packages=$DO_PACKAGES assume_yes=$ASSUME_YES dry_run=$DRY_RUN rgb=$WITH_RGB runecast=$WITH_RUNECAST shutdown=$WITH_SHUTDOWN plymouth=$WITH_PLYMOUTH no_chsh=$NO_CHSH no_hw=$NO_HW fm=$FILE_MANAGER editor=$EDITOR_CHOICE clean=$CLEAN verbose=$VERBOSE"
+log_line "selected: mode=$MODE packages=$DO_PACKAGES assume_yes=$ASSUME_YES dry_run=$DRY_RUN rgb=$WITH_RGB runecast=$WITH_RUNECAST runecast_firefox=$WITH_RUNECAST_FIREFOX shutdown=$WITH_SHUTDOWN plymouth=$WITH_PLYMOUTH no_chsh=$NO_CHSH no_hw=$NO_HW fm=$FILE_MANAGER editor=$EDITOR_CHOICE clean=$CLEAN verbose=$VERBOSE"
 
 setup_sudo
 

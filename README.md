@@ -102,7 +102,7 @@ cd ~/storage/omegonel
 | **Файлы и редактор** | выбор в установщике: Yazi, Dolphin, Nautilus, Thunar, PCManFM и Neovim, VS Code, Zed, Helix, Kate, Emacs |
 | **GPU** | все карты сразу, гибридная графика, NVIDIA open/dkms по поколению; мониторинг, PCIe-линк, watcher ошибок |
 | **Прочее** | rofi, dunst, wlogout, cava, yazi, neovim (LazyVim), zsh + starship |
-| **RuneCast** | опционально: сетка рун поверх любых окон (PySide6, Win+D) |
+| **RuneCast** | опционально: сетка рун поверх любых окон (PySide6, Win+D) + поле рун на новой вкладке/окнах Firefox |
 
 ---
 
@@ -115,9 +115,10 @@ cd ~/storage/omegonel
 в `~/.config/hypr/hyprland.lua` (с резервной копией).
 
 ```bash
-./install.sh                    # спросит про RuneCast
-./install.sh --with-runecast    # установить без вопроса
-./install.sh --yes              # без RuneCast, если флаг не указан
+./install.sh                          # спросит про RuneCast
+./install.sh --with-runecast          # только настольный RuneCast
+./install.sh --with-runecast-firefox  # RuneCast + расширение Firefox
+./install.sh --yes                    # без RuneCast, если флаг не указан
 ```
 
 Фон сетки прозрачный — сквозь неё видны окна; затемнение регулируется в настройках.
@@ -127,7 +128,25 @@ cd ~/storage/omegonel
 
 Подробности, скриншоты и отдельный установщик — в
 [runecast/README.md](runecast/README.md).
-Убрать автозапуск, меню и биндинги: `~/.local/share/runecast/uninstall.sh`.
+Убрать автозапуск, меню, биндинги и расширение Firefox:
+`~/.local/share/runecast/uninstall.sh`.
+
+### RuneCast для Firefox
+
+В `runecast/firefox/` лежит расширение, которое открывает то же поле рун
+на **новой вкладке и в новых окнах Firefox**. Руны и команды берутся из общего
+`~/.config/RuneCast/config.json`, а запуск идёт через native messaging host.
+
+```bash
+./install.sh --with-runecast-firefox
+# или отдельно:
+runecast/firefox/install.sh
+```
+
+Расширение ставится как временный add-on при каждом старте Firefox через
+launcher `firefox` (ярлык, `Super+B`, `firefox` в PATH). Прямой запуск
+`/usr/bin/firefox` обходит launcher. Подробности, ограничения и скриншоты —
+в [runecast/firefox/README.md](runecast/firefox/README.md).
 
 ---
 

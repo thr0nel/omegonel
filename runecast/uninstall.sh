@@ -17,5 +17,11 @@ if [ -f "$DESKTOP" ]; then
     fi
 fi
 
+if [ -x "firefox/uninstall.sh" ]; then
+    echo
+    echo "Удаляю RuneCast для Firefox..."
+    ./firefox/uninstall.sh || true
+fi
+
 echo "Автозапуск и меню удалены. Конфиг и .venv оставлены."
 echo "Полное удаление: rm -rf \"$DIR\" \"$HOME/.config/RuneCast\""

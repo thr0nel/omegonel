@@ -106,6 +106,26 @@ PySide6, добавляется меню, автозапуск и биндинг
 
 ---
 
+## RuneCast для Firefox
+
+В каталоге [`firefox/`](firefox/README.md) лежит расширение для Firefox:
+оно открывает то же поле рун на **новой вкладке и в новых окнах**. Руны,
+команды и аргументы берутся из общего `~/.config/RuneCast/config.json`, запуск
+выполняется через native messaging host.
+
+```bash
+./firefox/install.sh      # поставить расширение и мост
+./firefox/uninstall.sh    # убрать расширение и мост
+```
+
+Из rice целиком: `./install.sh --with-runecast-firefox` (включает настольный
+RuneCast). Расширение ставится как временный add-on при каждом старте Firefox
+через launcher `firefox`; прямой `/usr/bin/firefox` его не подхватит.
+
+Подробности, скриншоты и ограничения — в [firefox/README.md](firefox/README.md).
+
+---
+
 ## Настройки
 
 - **Показывать всю сетку точек** — faint-сетка по всему экрану; если выключить,
