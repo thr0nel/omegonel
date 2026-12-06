@@ -67,6 +67,7 @@ cd ~/storage/omegonel
 ./install.sh --dry-run       # посмотреть план
 ./install.sh --update        # после git pull, без пакетов
 ./install.sh --with-rgb      # OpenRGB + калибровка подсветки
+./install.sh --with-runecast # RuneCast: руны на рабочем столе + автозапуск
 ./install.sh --with-shutdown # плавное выключение + тихий boot
 ./install.sh --with-plymouth # чёрный экран загрузки (Plymouth)
 ./install.sh --no-hw         # не трогать udev/группы/сервисы оборудования
@@ -97,6 +98,26 @@ cd ~/storage/omegonel
 | **Файлы и редактор** | выбор в установщике: Yazi, Dolphin, Nautilus, Thunar, PCManFM и Neovim, VS Code, Zed, Helix, Kate, Emacs |
 | **GPU** | все карты сразу, гибридная графика, NVIDIA open/dkms по поколению; мониторинг, PCIe-линк, watcher ошибок |
 | **Прочее** | rofi, dunst, wlogout, cava, yazi, neovim (LazyVim), zsh + starship |
+| **RuneCast** | опционально: рисование рун на рабочем столе в стиле Hex Casting (PySide6 + evdev, Win+R+D) |
+
+---
+
+## RuneCast (опционально)
+
+Установщик спрашивает, **включать ли RuneCast** — рисование рун на рабочем столе
+и запуск программ по нарисованному рисунку. При согласии он копирует приложение
+в `~/.local/share/runecast`, создаёт venv, ставит PySide6/evdev, добавляет меню
+и автозапуск в `~/.config/hypr/hyprland.lua` (с резервной копией).
+
+```bash
+./install.sh                    # спросит про RuneCast
+./install.sh --with-runecast    # установить без вопроса
+./install.sh --yes              # без RuneCast, если флаг не указан
+```
+
+Нужна группа `input` для чтения боковой кнопки мыши через evdev. Подробности,
+скриншоты и отдельный установщик — в [runecast/README.md](runecast/README.md).
+Убрать автозапуск/меню: `~/.local/share/runecast/uninstall.sh`.
 
 ---
 

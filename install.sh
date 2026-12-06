@@ -26,6 +26,7 @@
 #      --backup           сохранить живые конфиги в репозиторий
 #      --doctor           диагностика
 #      --with-rgb         OpenRGB + калибровка подсветки
+#      --with-runecast    RuneCast: руны на рабочем столе + автозапуск
 #      --with-shutdown    кинематографичное выключение (root helper, sudoers,
 #                         тихая командная строка ядра)
 #      --with-plymouth    чёрная тема Plymouth (вместе с --with-shutdown)
@@ -61,6 +62,7 @@ DO_PACKAGES=1
 ASSUME_YES=0
 DRY_RUN=0
 WITH_RGB=0
+WITH_RUNECAST=0
 WITH_SHUTDOWN=0
 WITH_PLYMOUTH=0
 REFRESH_SHUTDOWN=0
@@ -103,6 +105,7 @@ usage() {
   ./install.sh --update         обновить конфиги без пакетов
   ./install.sh --dry-run        показать план, ничего не менять
   ./install.sh --with-rgb       добавить OpenRGB и калибровку подсветки
+  ./install.sh --with-runecast  установить RuneCast (руны на рабочем столе)
   ./install.sh --with-shutdown  кинематографичное выключение + тихий boot
   ./install.sh --with-plymouth  чёрный Plymouth (включает --with-shutdown)
   ./install.sh --no-hw          не трогать udev/группы/сервисы оборудования
@@ -127,6 +130,7 @@ for arg in "$@"; do
         --backup)                  MODE=backup; SKIP_MENU=1 ;;
         --doctor)                  MODE=doctor; SKIP_MENU=1 ;;
         --with-rgb)                WITH_RGB=1 ;;
+        --with-runecast)           WITH_RUNECAST=1 ;;
         --with-shutdown)           WITH_SHUTDOWN=1 ;;
         --with-plymouth)           WITH_SHUTDOWN=1; WITH_PLYMOUTH=1 ;;
         --no-chsh)                 NO_CHSH=1 ;;
@@ -2059,6 +2063,9 @@ show_completion() {
     if (( WITH_SHUTDOWN || REFRESH_SHUTDOWN )); then
         printf '  Выключение: omegonel shutdown (перезагрузка: omegonel shutdown --reboot)\n' >&3
     fi
+    if (( WITH_RUNECAST )); then
+        printf '  RuneCast: %s (автозапуск включён)\n' "$DATA_HOME/runecast" >&3
+    fi
     printf '  Дальше:  omegonel doctor · omegonel keys\n' >&3
 }
 
@@ -2102,11 +2109,54 @@ ask_reboot() {
     fi
 }
 
+maybe_choose_runecast() {
+    (( WITH_RUNECAST )) && return 0
+    # In unattended mode (--yes) do not add this optional component unless the
+    # caller explicitly asked for it with --with-runecast.
+    (( ASSUME_YES )) && return 0
+    (( INTERACTIVE )) || return 0
+    local default=n
+    [[ -x "$DATA_HOME/runecast/run.sh" ]] && default=y
+    if ui_confirm "Включить RuneCast — руны на рабочем столе (PySide6/evdev + автозапуск)?" "$default"; then
+        WITH_RUNECAST=1
+    fi
+}
+
+install_runecast() {
+    local src="$REPO_DIR/runecast" dest="$DATA_HOME/runecast"
+    if (( DRY_RUN )); then
+        printf '  RuneCast: %s → %s (venv, меню, автозапуск)\n' "$src" "$dest"
+        return 0
+    fi
+    if [[ ! -d "$src" ]]; then
+        warn "RuneCast: каталог $src не найден"
+        return 0
+    fi
+    mkdir -p "$dest"
+    if ! rsync -a --delete \
+        --exclude '.venv/' --exclude '__pycache__/' --exclude '.ruff_cache/' \
+        "$src/" "$dest/"; then
+        warn "RuneCast: не удалось скопировать файлы"
+        return 0
+    fi
+    chmod +x "$dest/install.sh" "$dest/run.sh" "$dest/uninstall.sh" \
+        "$dest/tools/autostart_linux.py" 2>/dev/null || true
+    if ! "$dest/install.sh" --yes --no-run; then
+        warn "RuneCast: не удалось установить зависимости (см. лог)"
+        return 0
+    fi
+    if ! id -nG "${USER:-$(id -un)}" 2>/dev/null | tr ' ' '\n' | grep -qx input; then
+        warn "RuneCast: пользователь не в группе input — боковая кнопка заработает после перелогина"
+    fi
+    ok "RuneCast установлен в $dest, автозапуск включён"
+}
+
 do_install() {
     load_app_choices
     if (( MENU_MODE && ! APPS_CHOICES_SET )); then
         choose_apps
     fi
+    maybe_choose_runecast
     local total=2 planned_packages=0
     detect_existing_shutdown
     if (( DO_PACKAGES )); then
@@ -2116,6 +2166,7 @@ do_install() {
     total=$((total + 4 + 4 + 6 + 2 + 22 + 4 + 4 + 6 + 3 + 3 + 2 + 2 + 2 + 2))
     (( WITH_SHUTDOWN || REFRESH_SHUTDOWN )) && total=$((total + 30))
     (( WITH_RGB )) && total=$((total + 2))
+    (( WITH_RUNECAST )) && total=$((total + 20))
 
     progress_init "$total"
     progress_step "Сводка системы" 2 show_summary
@@ -2150,6 +2201,9 @@ do_install() {
     if (( WITH_RGB )); then
         progress_step "OpenRGB-сервис" 2 install_openrgb_service
     fi
+    if (( WITH_RUNECAST )); then
+        progress_step "RuneCast" 20 install_runecast
+    fi
     progress_step "Перезагрузка конфигов" 2 reload_session
 
     progress_finish
@@ -2159,10 +2213,12 @@ do_install() {
 
 do_update() {
     load_app_choices
+    maybe_choose_runecast
     local total=$((3 + 5 + 8 + 2 + 4 + 35 + 2 + 5 + 6 + 12 + 6 + 10 + 3 + 5 + 2))
     detect_existing_shutdown
     (( WITH_SHUTDOWN || REFRESH_SHUTDOWN )) && total=$((total + 30))
     (( WITH_RGB )) && total=$((total + 2))
+    (( WITH_RUNECAST )) && total=$((total + 20))
     progress_init "$total"
     progress_step "Сводка системы" 3 show_summary
     progress_step "Проверка зависимостей" 5 preflight
@@ -2183,6 +2239,9 @@ do_update() {
     fi
     if (( WITH_RGB )); then
         progress_step "OpenRGB-сервис" 2 install_openrgb_service
+    fi
+    if (( WITH_RUNECAST )); then
+        progress_step "RuneCast" 20 install_runecast
     fi
     progress_step "Перезагрузка конфигов" 5 reload_session
 
@@ -2258,7 +2317,7 @@ elif (( UI_TTY )); then
     banner
 fi
 
-log_line "selected: mode=$MODE packages=$DO_PACKAGES assume_yes=$ASSUME_YES dry_run=$DRY_RUN rgb=$WITH_RGB shutdown=$WITH_SHUTDOWN plymouth=$WITH_PLYMOUTH no_chsh=$NO_CHSH no_hw=$NO_HW fm=$FILE_MANAGER editor=$EDITOR_CHOICE clean=$CLEAN verbose=$VERBOSE"
+log_line "selected: mode=$MODE packages=$DO_PACKAGES assume_yes=$ASSUME_YES dry_run=$DRY_RUN rgb=$WITH_RGB runecast=$WITH_RUNECAST shutdown=$WITH_SHUTDOWN plymouth=$WITH_PLYMOUTH no_chsh=$NO_CHSH no_hw=$NO_HW fm=$FILE_MANAGER editor=$EDITOR_CHOICE clean=$CLEAN verbose=$VERBOSE"
 
 setup_sudo
 
