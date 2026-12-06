@@ -99,8 +99,9 @@ omegonel quiet-boot --apply   # попросит пароль sudo
 ## Сервисы
 
 Установщик ставит пакеты, но **не включает** чужие системные сервисы
-автоматически. Свои сервисы omegonel включает только по флагам
-(`--with-shutdown`, `--with-rgb`). После установки проверьте:
+автоматически. Свои сервисы и системные файлы omegonel настраивает только по
+флагам (`--with-shutdown`, `--with-rgb`, `--with-autologin`). После установки
+проверьте:
 
 ```bash
 systemctl status NetworkManager
@@ -131,6 +132,28 @@ systemctl --user status pipewire wireplumber
   Waybar, Quickshell (`desktop`), nm-applet, cliphist, polkit, awww,
   восстановление обоев, `tg-ws-proxy`, `hypr-session`, OpenRGB (если есть).
 * `uwsm` и `sddm` можно использовать, но конфиг от них не зависит.
+
+### Автологин SDDM + hyprlock
+
+С `./install.sh --update --with-autologin` установщик создаёт
+`/etc/sddm.conf.d/10-autologin.conf`:
+
+```ini
+[Autologin]
+User=ваш-пользователь
+Session=hyprland-uwsm.desktop   # или hyprland.desktop без uwsm
+Relogin=false
+```
+
+SDDM входит в сессию без greeter, а `hyprland.lua`, увидев этот файл, запускает
+`hyprlock` и держит сессию заблокированной до ввода пароля (проверка через
+`/etc/pam.d/hyprlock`). Настройка вступает в силу после перезагрузки.
+
+* `Relogin=false` — после выхода из сессии показывается обычный SDDM;
+* файл системный, `--uninstall` удаляет его;
+* без этого файла hyprlock при входе не запускается, чтобы не блокировать
+  сессию после ручного входа через greeter;
+* вход без пароля означает, что физический доступ защищён только hyprlock.
 
 ## Ввод
 

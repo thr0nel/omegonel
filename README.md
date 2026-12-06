@@ -57,7 +57,8 @@ cd ~/storage/omegonel
 * **Обновить конфиги** — `git pull` уже сделан, пакеты не трогать;
 * **Dry-run**, **восстановление из бэкапа**, **бэкап**, **диагностика**,
   **настройки** (файловый менеджер, редактор, `--with-rgb`, `--with-shutdown`,
-  `--with-plymouth`, `--no-chsh`, `--clean`, `--verbose`) и **выход**.
+  `--with-plymouth`, `--with-autologin`, `--no-chsh`, `--clean`, `--verbose`)
+  и **выход**.
 
 Флаги сохранены для автоматизации:
 
@@ -70,6 +71,7 @@ cd ~/storage/omegonel
 ./install.sh --with-runecast # RuneCast: руны на рабочем столе + автозапуск
 ./install.sh --with-shutdown # плавное выключение + тихий boot
 ./install.sh --with-plymouth # чёрный экран загрузки (Plymouth)
+./install.sh --with-autologin # автологин SDDM + hyprlock после входа
 ./install.sh --no-lyrics-asr # без модели live-субтитров (≈57 МБ)
 ./install.sh --no-hw         # не трогать udev/группы/сервисы оборудования
 ./install.sh --file-manager=dolphin  # yazi|dolphin|nautilus|thunar|pcmanfm|none
@@ -95,6 +97,7 @@ cd ~/storage/omegonel
 | **Тема** | Единый `theme.jsonc` → Waybar, foot, kitty, starship, cava, fastfetch, dunst, Neovim, подсветка железа |
 | **Сессия** | `hypr-session`: watcher, снимок окон и фоновых процессов, вопрос при входе и восстановление после ребута |
 | **Выключение** | `omegonel-shutdown`: плавное затемнение экрана, гашение RGB и PWM-кулеров, тихий boot (`--with-shutdown`) |
+| **Автологин** | SDDM входит в Hyprland без экрана логина, сессию сразу блокирует hyprlock (`--with-autologin`) |
 | **Терминалы** | kitty и foot |
 | **Файлы и редактор** | выбор в установщике: Yazi, Dolphin, Nautilus, Thunar, PCManFM и Neovim, VS Code, Zed, Helix, Kate, Emacs |
 | **GPU** | все карты сразу, гибридная графика, NVIDIA open/dkms по поколению; мониторинг, PCIe-линк, watcher ошибок |
@@ -216,6 +219,30 @@ omegonel shutdown --test     # проверить анимацию без вык
 
 Настройки — `~/.config/omegonel/shutdown.conf`. Подробности и ограничения
 (PWM, холодный старт OpenRGB): [`docs/SHUTDOWN.md`](docs/SHUTDOWN.md).
+
+---
+
+## Автологин SDDM
+
+С `--with-autologin` установщик создаёт
+`/etc/sddm.conf.d/10-autologin.conf`: SDDM входит в Hyprland без экрана
+логина, а `hyprland.lua` при наличии этого файла сразу запускает **hyprlock** —
+поэтому ПК загружается в рабочий стол, но остаётся заблокированным до ввода
+пароля. Пароль проверяет PAM (`/etc/pam.d/hyprlock`), как при `Super+Tab`.
+
+```bash
+./install.sh --update --with-autologin
+```
+
+* `Session` выбирается автоматически: `hyprland-uwsm.desktop`, если есть
+  `uwsm`, иначе `hyprland.desktop`;
+* `Relogin=false` — после выхода из сессии показывается обычный экран SDDM,
+  без бесконечного автологина;
+* настройка применяется после перезагрузки, текущую сессию не перезапускает;
+* удалить: `--uninstall` (или `sudo rm /etc/sddm.conf.d/10-autologin.conf`).
+
+Вход без пароля означает, что физический доступ защищён только hyprlock.
+Если блокировка при загрузке не нужна, не включайте этот флаг.
 
 ---
 

@@ -30,6 +30,7 @@
 #      --with-shutdown    кинематографичное выключение (root helper, sudoers,
 #                         тихая командная строка ядра)
 #      --with-plymouth    чёрная тема Plymouth (вместе с --with-shutdown)
+#      --with-autologin   автологин SDDM + hyprlock сразу после входа
 #      --no-chsh          не менять оболочку входа
 #      --no-tui           без меню/прогресс-бара, обычный вывод
 #      --clean            удалять файлы, которых больше нет в репозитории
@@ -65,6 +66,7 @@ WITH_RGB=0
 WITH_RUNECAST=0
 WITH_SHUTDOWN=0
 WITH_PLYMOUTH=0
+WITH_AUTOLOGIN=0
 REFRESH_SHUTDOWN=0
 NO_CHSH=0
 NO_HW=0
@@ -111,6 +113,7 @@ usage() {
   ./install.sh --with-runecast  установить RuneCast (руны на рабочем столе)
   ./install.sh --with-shutdown  кинематографичное выключение + тихий boot
   ./install.sh --with-plymouth  чёрный Plymouth (включает --with-shutdown)
+  ./install.sh --with-autologin автологин SDDM + hyprlock после входа
   ./install.sh --no-hw          не трогать udev/группы/сервисы оборудования
   ./install.sh --file-manager=dolphin   yazi|dolphin|nautilus|thunar|pcmanfm|none
   ./install.sh --editor=code            nvim|code|zed|helix|kate|emacs|none
@@ -138,6 +141,7 @@ for arg in "$@"; do
         --with-runecast)           WITH_RUNECAST=1 ;;
         --with-shutdown)           WITH_SHUTDOWN=1 ;;
         --with-plymouth)           WITH_SHUTDOWN=1; WITH_PLYMOUTH=1 ;;
+        --with-autologin)          WITH_AUTOLOGIN=1 ;;
         --no-chsh)                 NO_CHSH=1 ;;
         --no-hw)                   NO_HW=1 ;;
         --file-manager=*|--fm=*)
@@ -755,12 +759,13 @@ load_app_choices() {
 }
 
 menu_settings() {
-    local choice rgb shutdown plymouth chsh clean verbose lyrics
+    local choice rgb shutdown plymouth autologin chsh clean verbose lyrics
     while true; do
         banner
         rgb="выкл";       (( WITH_RGB ))      && rgb="вкл"
         shutdown="выкл";  (( WITH_SHUTDOWN )) && shutdown="вкл"
         plymouth="нет";   (( WITH_PLYMOUTH )) && plymouth="да"
+        autologin="выкл"; (( WITH_AUTOLOGIN )) && autologin="вкл"
         chsh="да";        (( NO_CHSH ))       && chsh="нет"
         clean="нет";      (( CLEAN ))         && clean="да"
         verbose="нет";    (( VERBOSE ))       && verbose="да"
@@ -772,6 +777,7 @@ menu_settings() {
             "OpenRGB / подсветка: $rgb" \
             "Кинематографичное выключение: $shutdown" \
             "Чёрный Plymouth (вместе с выключением): $plymouth" \
+            "Автологин SDDM + hyprlock после входа: $autologin" \
             "zsh оболочкой входа: $chsh" \
             "Удалять лишние файлы (--clean): $clean" \
             "Подробный лог команд (--verbose): $verbose" \
@@ -783,6 +789,7 @@ menu_settings() {
             "OpenRGB"*) WITH_RGB=$((!WITH_RGB)) ;;
             "Кинематографичное"*) WITH_SHUTDOWN=$((!WITH_SHUTDOWN)); (( WITH_SHUTDOWN )) || WITH_PLYMOUTH=0 ;;
             "Чёрный Plymouth"*) WITH_PLYMOUTH=$((!WITH_PLYMOUTH)); (( WITH_PLYMOUTH )) && WITH_SHUTDOWN=1 ;;
+            "Автологин"*) WITH_AUTOLOGIN=$((!WITH_AUTOLOGIN)) ;;
             "zsh"*)     NO_CHSH=$((!NO_CHSH)) ;;
             "Удалять"*) CLEAN=$((!CLEAN)) ;;
             "Подробный"*) VERBOSE=$((!VERBOSE)) ;;
@@ -984,6 +991,9 @@ show_summary() {
         asr_label="выкл (писать «текста нет»)"
     fi
     printf '  %-12s %s\n' "Live-субтитры" "$asr_label"
+    if (( WITH_AUTOLOGIN )); then
+        printf '  %-12s %s\n' "Автологин" "SDDM + hyprlock"
+    fi
     printf '  %-12s %s\n' "AUR" "${aur:-нет (yay/paru не найден)}"
     printf '  %-12s %s\n' "multilib" "$(multilib_enabled && echo да || echo нет)"
     printf '  %-12s %s\n' "Репозиторий" "$REPO_DIR"
@@ -2018,6 +2028,76 @@ install_shutdown_root() {
     return 0
 }
 
+install_sddm_autologin() {
+    if (( ! WITH_AUTOLOGIN )); then
+        info "автологин SDDM пропущен (--with-autologin, если нужно)"
+        return 0
+    fi
+
+    say "Автологин SDDM"
+    if ! have sddm; then
+        warn "SDDM не установлен — автологин пропущен"
+        return 0
+    fi
+
+    local user session="" dir
+    user="$(target_user)"
+    # uwsm-сессия предпочтительнее: systemd сам поднимает окружение.
+    if have uwsm; then
+        for dir in /usr/share/wayland-sessions /usr/local/share/wayland-sessions; do
+            if [[ -f "$dir/hyprland-uwsm.desktop" ]]; then
+                session="hyprland-uwsm.desktop"
+                break
+            fi
+        done
+    fi
+    if [[ -z "$session" ]]; then
+        for dir in /usr/share/wayland-sessions /usr/local/share/wayland-sessions; do
+            if [[ -f "$dir/hyprland.desktop" ]]; then
+                session="hyprland.desktop"
+                break
+            fi
+        done
+    fi
+    if [[ -z "$session" ]]; then
+        warn "сессия Hyprland не найдена — автологин пропущен"
+        return 0
+    fi
+
+    # Имя файла важно: hyprland.lua включает hyprlock только при его наличии.
+    local target="/etc/sddm.conf.d/10-autologin.conf"
+    if (( DRY_RUN )); then
+        printf '  [dry-run] %s: User=%s, Session=%s, Relogin=false\n' \
+            "$target" "$user" "$session"
+        return 0
+    fi
+
+    local tmp
+    tmp="$(mktemp /tmp/omegonel-autologin.XXXXXX)"
+    {
+        echo "[Autologin]"
+        echo "User=$user"
+        echo "Session=$session"
+        echo "Relogin=false"
+    } >"$tmp"
+    chmod 644 "$tmp"
+
+    if ! sudo_auth; then
+        warn "без sudo автологин не включён"
+        warn "позже: ./install.sh --update --with-autologin"
+        rm -f "$tmp"
+        return 0
+    fi
+    if run $SUDO install -Dm644 "$tmp" "$target"; then
+        ok "автологин: $user → $session (применится после перезагрузки)"
+        info "вход без пароля; сессию сразу блокирует hyprlock"
+    else
+        warn "не удалось установить $target"
+    fi
+    rm -f "$tmp"
+    return 0
+}
+
 install_openrgb_service() {
     if (( ! WITH_RGB )); then
         return 0
@@ -2086,6 +2166,22 @@ remove_shutdown_root() {
     run $SUDO systemctl daemon-reload >>"$LOG_FILE" 2>&1 || true
     ok "root-часть выключения удалена"
     return 0
+}
+
+remove_sddm_autologin() {
+    local target="/etc/sddm.conf.d/10-autologin.conf"
+    [[ -e "$target" ]] || return 0
+
+    if (( DRY_RUN )); then
+        printf '  [dry-run] rm -f %s\n' "$target"
+        return 0
+    fi
+    if ! sudo_auth; then
+        warn "автологин SDDM не удалён (нет sudo)"
+        return 0
+    fi
+    run $SUDO rm -f "$target" || true
+    ok "автологин SDDM удалён"
 }
 
 # ---------------------------------------------------------------------------
@@ -2207,6 +2303,7 @@ do_install() {
     total=$((total + 4 + 4 + 6 + 2 + 22 + 4 + 4 + 6 + 3 + 3 + 2 + 2 + 2 + 2))
     (( WITH_SHUTDOWN || REFRESH_SHUTDOWN )) && total=$((total + 30))
     (( WITH_RGB )) && total=$((total + 2))
+    (( WITH_AUTOLOGIN )) && total=$((total + 2))
     (( WITH_RUNECAST )) && total=$((total + 20))
 
     progress_init "$total"
@@ -2239,6 +2336,9 @@ do_install() {
     if (( WITH_SHUTDOWN || REFRESH_SHUTDOWN )); then
         progress_step "Выключение (root)" 30 install_shutdown_root
     fi
+    if (( WITH_AUTOLOGIN )); then
+        progress_step "Автологин SDDM" 2 install_sddm_autologin
+    fi
     if (( WITH_RGB )); then
         progress_step "OpenRGB-сервис" 2 install_openrgb_service
     fi
@@ -2259,6 +2359,7 @@ do_update() {
     detect_existing_shutdown
     (( WITH_SHUTDOWN || REFRESH_SHUTDOWN )) && total=$((total + 30))
     (( WITH_RGB )) && total=$((total + 2))
+    (( WITH_AUTOLOGIN )) && total=$((total + 2))
     (( WITH_RUNECAST )) && total=$((total + 20))
     progress_init "$total"
     progress_step "Сводка системы" 3 show_summary
@@ -2277,6 +2378,9 @@ do_update() {
     progress_step "Команды" 3 install_command_stub
     if (( WITH_SHUTDOWN || REFRESH_SHUTDOWN )); then
         progress_step "Выключение (root)" 30 install_shutdown_root
+    fi
+    if (( WITH_AUTOLOGIN )); then
+        progress_step "Автологин SDDM" 2 install_sddm_autologin
     fi
     if (( WITH_RGB )); then
         progress_step "OpenRGB-сервис" 2 install_openrgb_service
@@ -2307,6 +2411,7 @@ do_uninstall() {
         done
         remove_openrgb_service
         remove_shutdown_root
+        remove_sddm_autologin
         return 0
     fi
     printf '  Последняя резервная копия: %s\n' "$latest"
@@ -2341,6 +2446,7 @@ do_uninstall() {
     fi
     remove_openrgb_service
     remove_shutdown_root
+    remove_sddm_autologin
 }
 
 # ---------------------------------------------------------------------------
