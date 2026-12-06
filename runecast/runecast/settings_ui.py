@@ -973,7 +973,7 @@ class SettingsWindow(QWidget):
         keys_label = QLabel("ГОРЯЧИЕ КЛАВИШИ")
         keys_label.setObjectName("SectionTitle")
         b.addWidget(keys_label)
-        keys = QLabel("Win + D — открыть/закрыть сетку\n"
+        keys = QLabel("Win + D — открыть сетку, Esc — закрыть\n"
                       "Win + Shift + D — настройки")
         keys.setObjectName("Muted")
         b.addWidget(keys)
@@ -1040,7 +1040,8 @@ class SettingsWindow(QWidget):
         help = QLabel(
             "<b>1.</b> Нажмите Win + D — сетка появится поверх любых окон.<br>"
             "<b>2.</b> Зажмите ЛКМ и ведите по точкам.<br>"
-            "<b>3.</b> Отпустите ЛКМ — руна применится. Esc/ПКМ — отмена."
+            "<b>3.</b> Отпустите ЛКМ — руна применится, сетка останется открытой. "
+            "Рисуйте дальше; Esc — закрыть, ПКМ — отменить рисунок."
         )
         help.setWordWrap(True)
         help.setStyleSheet("font-size: 12px;")

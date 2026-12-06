@@ -3,8 +3,9 @@
 Win+D (via a Hyprland bind) asks the running RuneCast instance to show this
 surface. It is a transparent floating window, not fullscreen: Hyprland keeps
 drawing the windows underneath, so they stay visible through the grid. Draw
-with the left mouse button: press starts the rune, releasing applies it.
-Esc or right click cancels.
+with the left mouse button: press starts the rune, releasing applies it. The
+grid stays open and keeps every drawn rune visible until Esc closes it; right
+click only cancels the stroke in progress.
 """
 
 from __future__ import annotations
@@ -62,11 +63,9 @@ class OverlayWindow(QWidget):
         self._builder: patterns.PatternBuilder | None = None
         self._drawing = False
         self._cursor_local = QPoint(0, 0)
-        self._result: str | None = None
-        self._final_points: list[tuple[float, float]] = []
-        self._final_vertices = 0
+        self._completed: list[dict] = []
+        self._history_used: set[tuple[int, int]] = set()
         self._used: set[tuple[int, int]] = set()
-        self._result_at = 0.0
         self._shown_at = 0.0
         self._alpha = 0.0
         self._active = False
@@ -109,9 +108,8 @@ class OverlayWindow(QWidget):
         self._cursor_local = QPoint(int(lx), int(ly))
         self._builder = None
         self._drawing = False
-        self._result = None
-        self._final_points = []
-        self._final_vertices = 0
+        self._completed = []
+        self._history_used = set()
         self._used = set()
         self._active = True
         self._alpha = 0.0
@@ -160,11 +158,10 @@ class OverlayWindow(QWidget):
         self.setGeometry(geo)
 
     def set_result(self, kind: str) -> None:
-        """kind: 'ok' | 'error'. Called after the app matches/launches."""
-        if not self._active:
+        """kind: 'ok' | 'error'. Recolour the rune that was just applied."""
+        if not self._active or not self._completed:
             return
-        self._result = kind
-        self._result_at = time.monotonic()
+        self._completed[-1]["kind"] = kind
         self.update()
 
     def cancel(self) -> None:
@@ -172,6 +169,9 @@ class OverlayWindow(QWidget):
         self._active = False
         self._builder = None
         self._drawing = False
+        self._completed = []
+        self._history_used = set()
+        self._used = set()
         self._timer.stop()
         self._hypr_timer.stop()
         self.hide()
@@ -186,7 +186,12 @@ class OverlayWindow(QWidget):
             event.accept()
             return
         if event.button() == Qt.RightButton:
-            self.cancel()
+            # Cancel only the stroke in progress; the grid stays open.
+            if self._drawing:
+                self._drawing = False
+                self._builder = None
+                self._used = set(self._history_used)
+                self.update()
             event.accept()
             return
         if event.button() == Qt.LeftButton:
@@ -194,7 +199,7 @@ class OverlayWindow(QWidget):
             start = patterns.px_to_coord(pos.x(), pos.y(), self._hex, *self._origin)
             self._builder = patterns.PatternBuilder(start, self._hex, self._origin)
             self._drawing = True
-            self._used = {start}
+            self._used = set(self._history_used) | {start}
             self._cursor_local = QPoint(int(pos.x()), int(pos.y()))
             self.setFocus(Qt.MouseFocusReason)
             self.update()
@@ -208,7 +213,7 @@ class OverlayWindow(QWidget):
         self._cursor_local = QPoint(int(pos.x()), int(pos.y()))
         if self._drawing and self._builder is not None:
             if self._builder.feed(pos.x(), pos.y()):
-                self._used = set(self._builder.coords)
+                self._used = set(self._history_used) | set(self._builder.coords)
             self.update()
         else:
             self.update()
@@ -223,14 +228,18 @@ class OverlayWindow(QWidget):
             builder = self._builder
             self._builder = None
             if builder is None or builder.empty:
-                self.cancel()
+                self._used = set(self._history_used)
+                self.update()
                 event.accept()
                 return
-            self._final_points = builder.screen_points()
-            self._final_vertices = len(builder.coords)
-            self._used = set(builder.coords)
-            self._result = "unresolved"
-            self._result_at = time.monotonic()
+            coords = set(builder.coords)
+            self._completed.append({
+                "points": builder.screen_points(),
+                "vertices": len(coords),
+                "kind": "unresolved",
+            })
+            self._history_used |= coords
+            self._used = set(self._history_used)
             self.update()
             self.finished.emit(builder.normalized())
         event.accept()
@@ -256,21 +265,8 @@ class OverlayWindow(QWidget):
             self._timer.stop()
             return
         now = time.monotonic()
-        if self._builder is not None or self._result is None:
-            # Grid is open and waiting for a left-button drag (or the rune is
-            # still being drawn): just fade in and stay visible.
-            self._alpha = min(1.0, (now - self._shown_at) / 0.10)
-        else:
-            hold = 0.55
-            fade = 0.35
-            age = now - self._result_at
-            if age <= hold:
-                self._alpha = 1.0
-            else:
-                self._alpha = max(0.0, 1.0 - (age - hold) / fade)
-            if self._alpha <= 0.0:
-                self.cancel()
-                return
+        # The grid stays open until Esc; only fade in on the first frame.
+        self._alpha = min(1.0, (now - self._shown_at) / 0.10)
         self.update()
 
     def _ensure_cache(self) -> None:
@@ -325,6 +321,13 @@ class OverlayWindow(QWidget):
         )
 
         clock = time.monotonic() - self._clock
+        for rune in self._completed:
+            tail, head = render.palette_for(str(rune.get("kind") or "unresolved"))
+            render.paint_rune(
+                p, rune["points"], self._hex, tail, head,
+                time=clock, alpha=1.0, wobble=0.55,
+                node_count=int(rune.get("vertices", 0)),
+            )
         if self._builder is not None:
             pts = self._builder.screen_points()
             local = (float(self._cursor_local.x()), float(self._cursor_local.y()))
@@ -334,12 +337,5 @@ class OverlayWindow(QWidget):
                 p, pts, self._hex, theme.WIP_TAIL, theme.WIP_HEAD,
                 time=clock, alpha=1.0, wobble=1.0,
                 node_count=len(self._builder.coords),
-            )
-        elif self._final_points:
-            tail, head = render.palette_for(self._result or "unresolved")
-            render.paint_rune(
-                p, self._final_points, self._hex, tail, head,
-                time=clock, alpha=1.0, wobble=0.55,
-                node_count=self._final_vertices,
             )
         p.end()

@@ -109,7 +109,8 @@ class RuneCastApp(QObject):
         self._notify(
             "RuneCast готов",
             "Win+D — сетка поверх окон. Зажмите ЛКМ и ведите по точкам, отпустите — "
-            "руна применится. Win+Shift+D — настройки.",
+            "руна применится, сетка не закроется. Esc — закрыть. "
+            "Win+Shift+D — настройки.",
             "info",
             duration=7.0,
         )
@@ -149,8 +150,8 @@ class RuneCastApp(QObject):
             self._notify("RuneCast на паузе", "Снимите паузу в трее", "info")
             return
         if self.overlay.is_active:
-            # Win+D while the grid is open closes it.
-            self.overlay.cancel()
+            # The grid now closes only on Esc; Win+D just brings it back.
+            self._focus_overlay()
             return
         if not self.config.runes:
             self.show_settings()
