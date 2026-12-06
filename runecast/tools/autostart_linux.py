@@ -21,6 +21,10 @@ START = "-- >>> RuneCast autostart >>>"
 END = "-- <<< RuneCast autostart <<<"
 CONF_START = "# >>> RuneCast autostart >>>"
 CONF_END = "# <<< RuneCast autostart <<<"
+BIND_START = "-- >>> RuneCast keybinds >>>"
+BIND_END = "-- <<< RuneCast keybinds <<<"
+CONF_BIND_START = "# >>> RuneCast keybinds >>>"
+CONF_BIND_END = "# <<< RuneCast keybinds <<<"
 
 
 def lua_quote(value: str) -> str:
@@ -78,6 +82,15 @@ def enable_lua(path: Path) -> None:
             END,
         ]
         text = text.rstrip() + "\n\n" + "\n".join(block) + "\n"
+
+    text = strip_block(text, BIND_START, BIND_END)
+    bind = [
+        BIND_START,
+        f'hl.bind("SUPER + D", hl.dsp.exec_cmd("{command.rsplit(" --hidden", 1)[0]} --open"))',
+        f'hl.bind("SUPER + SHIFT + D", hl.dsp.exec_cmd("{command.rsplit(" --hidden", 1)[0]} --settings"))',
+        BIND_END,
+    ]
+    text = text.rstrip() + "\n\n" + "\n".join(bind) + "\n"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
 
@@ -88,10 +101,15 @@ def enable_conf(path: Path) -> None:
         shutil.copy2(path, backup)
     text = path.read_text(encoding="utf-8") if path.exists() else ""
     text = strip_block(text, CONF_START, CONF_END)
+    text = strip_block(text, CONF_BIND_START, CONF_BIND_END)
     block = (
         f"{CONF_START}\n"
         f"exec-once = \"{RUN_SH}\" --hidden\n"
-        f"{CONF_END}\n"
+        f"{CONF_END}\n\n"
+        f"{CONF_BIND_START}\n"
+        f"bind = SUPER, D, exec, \"{RUN_SH}\" --open\n"
+        f"bind = SUPER SHIFT, D, exec, \"{RUN_SH}\" --settings\n"
+        f"{CONF_BIND_END}\n"
     )
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text + "\n" + block, encoding="utf-8")
@@ -130,10 +148,13 @@ def disable() -> None:
         if not path.exists():
             continue
         text = path.read_text(encoding="utf-8")
-        if start in text:
-            path.write_text(strip_block(text, start, end), encoding="utf-8")
+        if start in text or BIND_START in text or CONF_BIND_START in text:
+            text = strip_block(text, start, end)
+            text = strip_block(text, BIND_START, BIND_END)
+            text = strip_block(text, CONF_BIND_START, CONF_BIND_END)
+            path.write_text(text, encoding="utf-8")
             changed = True
-            print(f"Автозапуск удалён из {path}")
+            print(f"Автозапуск и Win+D удалены из {path}")
     if XDG.exists():
         XDG.unlink()
         changed = True
@@ -145,10 +166,10 @@ def disable() -> None:
 def status() -> None:
     active = False
     if LUA.exists() and START in LUA.read_text(encoding="utf-8"):
-        print(f"Автозапуск включён: {LUA}")
+        print(f"Автозапуск и Win+D включены: {LUA}")
         active = True
     elif CONF.exists() and CONF_START in CONF.read_text(encoding="utf-8"):
-        print(f"Автозапуск включён: {CONF}")
+        print(f"Автозапуск и Win+D включены: {CONF}")
         active = True
     elif XDG.exists():
         print(f"Автозапуск включён: {XDG}")

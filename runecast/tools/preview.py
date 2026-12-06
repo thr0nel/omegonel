@@ -201,17 +201,17 @@ def main() -> int:
     rune = store.config.runes[0]
     editor = RuneEditorDialog(store, rune, None)
     editor.setAttribute(Qt.WA_DontShowOnScreen, True)
-    editor.resize(960, 610)
+    editor.resize(960, 720)
     editor.show()
     app.processEvents()
-    editor.resize(960, 610)
+    editor.resize(960, 720)
     editor.canvas.setFocus()
     app.processEvents()
-    editor_pix = QPixmap(960, 610)
+    editor_pix = QPixmap(960, 720)
     editor_pix.fill(Qt.transparent)
     editor.render(editor_pix)
     editor.hide()
-    compose_window(editor_pix, bg=(1020, 670)).save(str(DOCS / "editor.png"))
+    compose_window(editor_pix, bg=(1020, 780)).save(str(DOCS / "editor.png"))
 
     overlay_preview().save(str(DOCS / "overlay.png"))
 

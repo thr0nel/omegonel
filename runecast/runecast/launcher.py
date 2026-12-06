@@ -1,11 +1,10 @@
-"""Launching the program attached to a rune."""
+"""Launching the program attached to a rune (Linux)."""
 
 from __future__ import annotations
 
 import logging
 import os
 import subprocess
-import sys
 import webbrowser
 from pathlib import Path
 
@@ -15,12 +14,10 @@ log = logging.getLogger(__name__)
 
 
 def _expand(value: str) -> str:
-    value = os.path.expandvars(os.path.expanduser(value.strip()))
-    return value
+    return os.path.expandvars(os.path.expanduser(value.strip()))
 
 
 def launch_rune(rune: Rune) -> None:
-    """Launch the configured target. Raises RuntimeError with a readable message."""
     target = _expand(rune.target)
     if not target:
         raise RuntimeError("Не указана программа")
@@ -35,43 +32,35 @@ def launch_rune(rune: Rune) -> None:
             raise RuntimeError("Не удалось открыть ссылку")
         return
 
-    if sys.platform == "win32":
-        if not args:
-            # startfile gives the normal shell behaviour: exe, lnk, documents, URLs.
-            try:
-                os.startfile(target, cwd=workdir)  # type: ignore[attr-defined]
-            except TypeError:
-                os.startfile(target)  # type: ignore[attr-defined]
-            except OSError as exc:
-                raise RuntimeError(f"Не удалось запустить: {exc}") from exc
+    path = Path(target)
+    if path.suffix.lower() == ".desktop":
+        try:
+            subprocess.Popen(["gio", "launch", target], cwd=workdir, close_fds=True)
             return
+        except OSError:
+            pass
 
-    executable = target
-    if sys.platform.startswith("linux"):
-        path = Path(executable)
-        if path.suffix.lower() == ".desktop":
+    # An explicit path (contains '/') is handled as a file. A bare word is a
+    # command. With no separate args, commands go through sh -l so pipes, env
+    # vars, && and other normal shell syntax work.
+    is_path = "/" in target
+    if is_path and path.exists():
+        if not os.access(target, os.X_OK):
             try:
-                subprocess.Popen(["gio", "launch", executable], cwd=workdir,
-                                 close_fds=True)
+                subprocess.Popen(["xdg-open", target], cwd=workdir, close_fds=True)
                 return
             except OSError:
                 pass
-        if path.exists() and not os.access(executable, os.X_OK):
-            try:
-                subprocess.Popen(["xdg-open", executable], cwd=workdir,
-                                 close_fds=True)
-                return
-            except OSError:
-                pass
-    if sys.platform == "win32" and not Path(executable).exists():
-        # Let Windows resolve bare command names (notepad, calc, ...).
-        pass
+        try:
+            subprocess.Popen([target, *args], cwd=workdir, close_fds=True)
+            return
+        except OSError as exc:
+            raise RuntimeError(f"Не удалось запустить: {exc}") from exc
+
     try:
-        subprocess.Popen(
-            [executable, *args],
-            cwd=workdir,
-            close_fds=True,
-            shell=False,
-        )
+        if not args:
+            subprocess.Popen(["/bin/sh", "-lc", target], cwd=workdir, close_fds=True)
+        else:
+            subprocess.Popen([target, *args], cwd=workdir, close_fds=True)
     except OSError as exc:
         raise RuntimeError(f"Не удалось запустить: {exc}") from exc

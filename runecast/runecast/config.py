@@ -1,4 +1,4 @@
-"""Persisted configuration for RuneCast."""
+"""Persisted configuration for RuneCast (Linux)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ import json
 import logging
 import os
 import shlex
-import sys
 import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -18,19 +17,9 @@ log = logging.getLogger(__name__)
 
 APP_DIR_NAME = "RuneCast"
 CONFIG_VERSION = 1
-SIDE_MODES = ("both", "x1", "x2")
-SIDE_MODE_LABELS = {
-    "both": "Обе боковые",
-    "x1": "Только «Назад» (X1)",
-    "x2": "Только «Вперёд» (X2)",
-}
 
 
 def config_dir() -> Path:
-    if sys.platform == "win32":
-        base = os.environ.get("APPDATA")
-        if base:
-            return Path(base) / APP_DIR_NAME
     base = os.environ.get("XDG_CONFIG_HOME")
     if base:
         return Path(base) / APP_DIR_NAME
@@ -42,15 +31,10 @@ def split_args(raw: str) -> list[str]:
     if not raw:
         return []
     try:
-        parts = shlex.split(raw, posix=False)
+        parts = shlex.split(raw)
     except ValueError:
         parts = raw.split()
-    out: list[str] = []
-    for part in parts:
-        if len(part) >= 2 and part[0] == part[-1] and part[0] in "\"'":
-            part = part[1:-1]
-        out.append(part)
-    return out
+    return parts
 
 
 @dataclass
@@ -111,29 +95,18 @@ class Rune:
 @dataclass
 class AppConfig:
     runes: list[Rune] = field(default_factory=list)
-    desktop_only: bool = True
-    side_buttons: str = "both"
     full_grid: bool = True
     grid_density: float = 1.0
-    win_r_d: bool = True
-    autostart: bool = False
     version: int = CONFIG_VERSION
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "AppConfig":
         cfg = cls()
-        cfg.desktop_only = bool(data.get("desktop_only", cfg.desktop_only))
-        cfg.side_buttons = str(data.get("side_buttons", cfg.side_buttons))
-        if cfg.side_buttons not in SIDE_MODES:
-            cfg.side_buttons = "both"
         cfg.full_grid = bool(data.get("full_grid", cfg.full_grid))
         try:
             cfg.grid_density = min(1.6, max(0.6, float(data.get("grid_density", 1.0))))
         except (TypeError, ValueError):
             cfg.grid_density = 1.0
-        cfg.win_r_d = bool(data.get("win_r_d", cfg.win_r_d))
-        cfg.autostart = bool(data.get("autostart", cfg.autostart))
-
         runes = data.get("runes")
         if isinstance(runes, list):
             for item in runes:
@@ -154,20 +127,9 @@ class AppConfig:
         return {
             "version": CONFIG_VERSION,
             "runes": [r.to_dict() for r in self.runes],
-            "desktop_only": self.desktop_only,
-            "side_buttons": self.side_buttons,
             "full_grid": self.full_grid,
             "grid_density": self.grid_density,
-            "win_r_d": self.win_r_d,
-            "autostart": self.autostart,
         }
-
-    def allowed_buttons(self) -> set[int]:
-        if self.side_buttons == "x1":
-            return {1}
-        if self.side_buttons == "x2":
-            return {2}
-        return {1, 2}
 
     def find(self, rune_id: str) -> Rune | None:
         for rune in self.runes:
@@ -178,7 +140,8 @@ class AppConfig:
     def match(self, points: Iterable[Iterable[int]]) -> Rune | None:
         return patterns.match_rune(points, self.runes)  # type: ignore[return-value]
 
-    def is_duplicate(self, points: Iterable[Iterable[int]], exclude_id: str | None = None) -> Rune | None:
+    def is_duplicate(self, points: Iterable[Iterable[int]],
+                     exclude_id: str | None = None) -> Rune | None:
         key = patterns.pattern_key(points)
         for rune in self.runes:
             if rune.id == exclude_id:
@@ -205,12 +168,10 @@ class ConfigStore:
                 raise ValueError("root must be an object")
             self.config = AppConfig.from_dict(raw)
             self.first_run = False
-        except Exception as exc:  # noqa: BLE001 - never fail to start because of config
+        except Exception as exc:  # noqa: BLE001
             log.exception("Could not read config %s: %s", self.path, exc)
             self._backup_broken_config()
             self.config = AppConfig()
-            # Treat a destroyed config like a fresh install: show onboarding and
-            # write a clean config on startup.
             self.first_run = True
         return self.config
 
@@ -245,8 +206,4 @@ class ConfigStore:
 
     def remove_rune(self, rune_id: str) -> None:
         self.config.runes = [r for r in self.config.runes if r.id != rune_id]
-        self.save()
-
-    def sort_runes(self) -> None:
-        self.config.runes.sort(key=lambda r: r.name.casefold())
         self.save()

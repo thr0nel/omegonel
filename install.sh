@@ -2108,7 +2108,7 @@ show_completion() {
         printf '  Выключение: omegonel shutdown (перезагрузка: omegonel shutdown --reboot)\n' >&3
     fi
     if (( WITH_RUNECAST )); then
-        printf '  RuneCast: %s (автозапуск включён)\n' "$DATA_HOME/runecast" >&3
+        printf '  RuneCast: %s (Win+D, автозапуск)\n' "$DATA_HOME/runecast" >&3
     fi
     printf '  Дальше:  omegonel doctor · omegonel keys\n' >&3
 }
@@ -2161,7 +2161,7 @@ maybe_choose_runecast() {
     (( INTERACTIVE )) || return 0
     local default=n
     [[ -x "$DATA_HOME/runecast/run.sh" ]] && default=y
-    if ui_confirm "Включить RuneCast — руны на рабочем столе (PySide6/evdev + автозапуск)?" "$default"; then
+    if ui_confirm "Включить RuneCast — сетка рун по Win+D (PySide6 + автозапуск)?" "$default"; then
         WITH_RUNECAST=1
     fi
 }
@@ -2169,7 +2169,7 @@ maybe_choose_runecast() {
 install_runecast() {
     local src="$REPO_DIR/runecast" dest="$DATA_HOME/runecast"
     if (( DRY_RUN )); then
-        printf '  RuneCast: %s → %s (venv, меню, автозапуск)\n' "$src" "$dest"
+        printf '  RuneCast: %s → %s (venv, меню, автозапуск, Win+D)\n' "$src" "$dest"
         return 0
     fi
     if [[ ! -d "$src" ]]; then
@@ -2189,10 +2189,7 @@ install_runecast() {
         warn "RuneCast: не удалось установить зависимости (см. лог)"
         return 0
     fi
-    if ! id -nG "${USER:-$(id -un)}" 2>/dev/null | tr ' ' '\n' | grep -qx input; then
-        warn "RuneCast: пользователь не в группе input — боковая кнопка заработает после перелогина"
-    fi
-    ok "RuneCast установлен в $dest, автозапуск включён"
+    ok "RuneCast установлен в $dest, автозапуск и Win+D включены"
 }
 
 do_install() {

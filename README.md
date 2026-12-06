@@ -99,16 +99,17 @@ cd ~/storage/omegonel
 | **Файлы и редактор** | выбор в установщике: Yazi, Dolphin, Nautilus, Thunar, PCManFM и Neovim, VS Code, Zed, Helix, Kate, Emacs |
 | **GPU** | все карты сразу, гибридная графика, NVIDIA open/dkms по поколению; мониторинг, PCIe-линк, watcher ошибок |
 | **Прочее** | rofi, dunst, wlogout, cava, yazi, neovim (LazyVim), zsh + starship |
-| **RuneCast** | опционально: рисование рун на рабочем столе в стиле Hex Casting (PySide6 + evdev, Win+R+D) |
+| **RuneCast** | опционально: сетка рун поверх любых окон (PySide6, Win+D) |
 
 ---
 
 ## RuneCast (опционально)
 
-Установщик спрашивает, **включать ли RuneCast** — рисование рун на рабочем столе
+Установщик спрашивает, **включать ли RuneCast** — сетку рун поверх любых окон
 и запуск программ по нарисованному рисунку. При согласии он копирует приложение
-в `~/.local/share/runecast`, создаёт venv, ставит PySide6/evdev, добавляет меню
-и автозапуск в `~/.config/hypr/hyprland.lua` (с резервной копией).
+в `~/.local/share/runecast`, создаёт venv, ставит PySide6, добавляет меню,
+автозапуск и биндинги **Win+D** (сетка) / **Win+Shift+D** (настройки)
+в `~/.config/hypr/hyprland.lua` (с резервной копией).
 
 ```bash
 ./install.sh                    # спросит про RuneCast
@@ -116,9 +117,9 @@ cd ~/storage/omegonel
 ./install.sh --yes              # без RuneCast, если флаг не указан
 ```
 
-Нужна группа `input` для чтения боковой кнопки мыши через evdev. Подробности,
-скриншоты и отдельный установщик — в [runecast/README.md](runecast/README.md).
-Убрать автозапуск/меню: `~/.local/share/runecast/uninstall.sh`.
+Подробности, скриншоты и отдельный установщик — в
+[runecast/README.md](runecast/README.md).
+Убрать автозапуск, меню и биндинги: `~/.local/share/runecast/uninstall.sh`.
 
 ---
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RuneCast installer for Linux (Wayland/Hyprland, X11, etc.)
+# RuneCast installer for Linux / Hyprland (Wayland)
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -40,7 +40,7 @@ if [ ! -x ".venv/bin/python" ]; then
     python3 -m venv .venv
 fi
 
-echo "Устанавливаю зависимости (PySide6 + evdev)..."
+echo "Устанавливаю зависимости (PySide6)..."
 ".venv/bin/python" -m pip install --disable-pip-version-check --quiet --upgrade pip
 ".venv/bin/python" -m pip install --disable-pip-version-check -r requirements.txt
 
@@ -64,15 +64,6 @@ if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$APPS" >/dev/null 2>&1 || true
 fi
 
-if ! id -nG "${USER:-$(id -un)}" 2>/dev/null | tr ' ' '\n' | grep -qx input; then
-    echo
-    echo "[ВНИМАНИЕ] Пользователь не входит в группу input."
-    echo "Боковая кнопка мыши работает через /dev/input и требует доступа к нему."
-    echo "Выполните:  sudo usermod -aG input $USER"
-    echo "и войдите в систему заново."
-    echo
-fi
-
 echo
 ENABLE=""
 if [ "$MODE" = "yes" ]; then
@@ -80,7 +71,7 @@ if [ "$MODE" = "yes" ]; then
 elif [ "$MODE" = "no" ]; then
     ENABLE="n"
 else
-    read -r -p "Включить RuneCast (руны на рабочем столе) и автозапуск при входе? [Y/n] " ENABLE
+    read -r -p "Включить RuneCast (Win+D — руны на рабочем столе) и автозапуск при входе? [Y/n] " ENABLE
 fi
 case "$ENABLE" in
     n|N|no|No|NO)
@@ -88,7 +79,7 @@ case "$ENABLE" in
         ;;
     *)
         ".venv/bin/python" tools/autostart_linux.py enable
-        echo "Автозапуск включён (отключить: ./install.sh и выбрать n, либо ./uninstall.sh)."
+        echo "Автозапуск и Win+D включены (отключить: ./install.sh и выбрать n, либо ./uninstall.sh)."
         ;;
 esac
 
@@ -106,14 +97,15 @@ case "$RUNNOW" in
         echo "Запуск: $DIR/run.sh"
         ;;
     *)
-        nohup "$DIR/run.sh" >/dev/null 2>&1 &
-        echo "RuneCast запущен. При первом запуске открылось окно настроек."
+        nohup "$DIR/run.sh" --settings >/dev/null 2>&1 &
+        echo "RuneCast запущен, настройки открыты."
         ;;
 esac
 
 echo
 echo "Готово."
-echo "  Настройки: Win+R+D, либо приложение RuneCast в меню, либо ./run.sh --settings"
+echo "  Сетка рун: Win+D"
+echo "  Настройки: Win+Shift+D, приложение RuneCast в меню, либо ./run.sh --settings"
 echo "  Скрытый запуск: ./run.sh --hidden"
-echo "  Удалить автозапуск: ./uninstall.sh"
+echo "  Убрать автозапуск/клавиши: ./uninstall.sh"
 echo

@@ -81,7 +81,7 @@ class BuilderTests(unittest.TestCase):
         dirs = [patterns.DIR_NAMES.index(n) for n in ("E", "NE", "SE", "SW", "W")]
         pts = patterns.points_from_dirs(dirs)
         self.assertEqual(len(pts), 6)
-        rune = Rune("x", pts, "calc.exe")
+        rune = Rune("x", pts, "/usr/bin/true")
         self.assertEqual(rune.segments, 5)
         self.assertEqual(rune.signature(), "E NE SE SW W")
 
@@ -115,7 +115,7 @@ class ConfigTests(unittest.TestCase):
         store = ConfigStore(path)
         store.load()
         pts = patterns.points_from_dirs([1, 2, 3], start=(4, 5))
-        rune = Rune("Тест", pts, "notepad.exe", args="--x", workdir="")
+        rune = Rune("Тест", pts, "/usr/bin/echo", args="hello", workdir="")
         store.add_rune(rune)
         self.assertTrue(path.exists())
 
@@ -124,7 +124,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(len(cfg.runes), 1)
         self.assertEqual(cfg.runes[0].name, "Тест")
         self.assertEqual(cfg.runes[0].points, patterns.normalize_points(pts))
-        self.assertEqual(cfg.runes[0].target, "notepad.exe")
+        self.assertEqual(cfg.runes[0].target, "/usr/bin/echo")
 
     def test_duplicate_detection(self):
         cfg = AppConfig()

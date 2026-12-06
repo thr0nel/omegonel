@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import os
-import sys
+import re
+import shutil
 import uuid
 from pathlib import Path
 from typing import Iterable
 
-from PySide6.QtCore import QPoint, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QPoint, QProcess, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QColor,
     QCursor,
@@ -27,7 +28,6 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
-    QComboBox,
     QDialog,
     QFileDialog,
     QFrame,
@@ -43,10 +43,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import autostart, hyprland, launcher, patterns, render, theme
-from .config import SIDE_MODE_LABELS, SIDE_MODES, ConfigStore, Rune
-
-LINUX = sys.platform.startswith("linux")
+from . import hyprland, launcher, patterns, render, theme
+from .config import ConfigStore, Rune
 
 
 def _hypr_try_float(widget: QWidget, title_word: str, width: int, height: int,
@@ -56,7 +54,7 @@ def _hypr_try_float(widget: QWidget, title_word: str, width: int, height: int,
     Returns True when it is done (or irrelevant), False when the compositor has
     not focused our window yet and the caller should retry.
     """
-    if not LINUX or not hyprland.available():
+    if not hyprland.available():
         return True
     if QApplication.platformName() == "offscreen":
         return True
@@ -133,6 +131,54 @@ def make_preview_pixmap(points: Iterable[Iterable[int]], size: int = 82) -> QPix
     p.drawPath(path)
     p.end()
     return pm
+
+
+def _desktop_commands() -> list[tuple[str, str]]:
+    """Human names and Exec commands from the XDG application menus."""
+    folders: list[Path] = [Path.home() / ".local/share/applications"]
+    for base in os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":"):
+        if base:
+            folders.append(Path(base) / "applications")
+    seen: set[str] = set()
+    entries: list[tuple[str, str]] = []
+    for folder in folders:
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.glob("*.desktop")):
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            name = ""
+            exec_line = ""
+            hidden = False
+            terminal = False
+            in_entry = False
+            for raw in text.splitlines():
+                line = raw.strip()
+                if line.startswith("["):
+                    in_entry = line == "[Desktop Entry]"
+                    continue
+                if not in_entry or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                if key == "Name" and not name:
+                    name = value.strip()
+                elif key == "Exec":
+                    exec_line = value.strip()
+                elif key in ("NoDisplay", "Hidden") and value.strip().lower() == "true":
+                    hidden = True
+                elif key == "Terminal" and value.strip().lower() == "true":
+                    terminal = True
+            if hidden or terminal or not name or not exec_line:
+                continue
+            command = re.sub(r"%[a-zA-Z]", "", exec_line).strip()
+            if not command or command in seen:
+                continue
+            seen.add(command)
+            entries.append((name, command))
+    entries.sort(key=lambda item: item[0].casefold())
+    return entries
 
 
 class DragHeader(QWidget):
@@ -467,13 +513,15 @@ class RuneEditorDialog(QDialog):
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setModal(True)
         self.setWindowTitle("RuneCast — руна")
-        self.resize(940, 600)
-        self.setMinimumSize(820, 540)
+        self.resize(960, 720)
+        self.setMinimumSize(820, 620)
         self._hypr_timer = QTimer(self)
         self._hypr_timer.setSingleShot(True)
         self._hypr_timer.setInterval(120)
         self._hypr_timer.timeout.connect(self._hypr_try)
         self._hypr_attempts = 0
+        self._rofi: QProcess | None = None
+        self.finished.connect(self._stop_rofi)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(26, 20, 26, 22)
@@ -532,15 +580,19 @@ class RuneEditorDialog(QDialog):
 
         form.addSpacing(6)
 
-        form.addWidget(field_label("ПРОГРАММА ИЛИ ССЫЛКА"))
+        form.addWidget(field_label("ПРОГРАММА ИЛИ КОМАНДА"))
+        self.target_edit = QLineEdit()
+        self.target_edit.setPlaceholderText("kitty  ·  firefox  ·  bash -c '...'")
+        form.addWidget(self.target_edit)
         path_row = QHBoxLayout()
         path_row.setSpacing(7)
-        self.target_edit = QLineEdit()
-        self.target_edit.setPlaceholderText(
-            "/usr/bin/firefox" if LINUX else r"C:\Program Files\...\app.exe"
-        )
-        path_row.addWidget(self.target_edit, 1)
-        browse = QPushButton("Обзор…")
+        path_row.addStretch(1)
+        rofi = QPushButton("Из rofi")
+        rofi.setToolTip("Выбрать приложение в rofi или ввести команду вручную")
+        rofi.clicked.connect(self._choose_rofi)
+        path_row.addWidget(rofi)
+        browse = QPushButton("Файл…")
+        browse.setToolTip("Выбрать исполняемый файл или документ")
         browse.clicked.connect(self._browse)
         path_row.addWidget(browse)
         form.addLayout(path_row)
@@ -550,13 +602,18 @@ class RuneEditorDialog(QDialog):
         self.args_edit = QLineEdit()
         self.args_edit.setPlaceholderText("--profile work")
         form.addWidget(self.args_edit)
+        cmd_hint = QLabel(
+            "<span style='color:#8f83b5; font-size:11px'>"
+            "Команду можно вписать целиком: kitty --title RuneCast, firefox, "
+            "bash -c '…'. Аргументы — только для простого запуска.</span>"
+        )
+        cmd_hint.setWordWrap(True)
+        form.addWidget(cmd_hint)
         form.addSpacing(10)
 
         hint = QLabel(
-            "Руна сравнивается по форме и ориентации. Начать можно с любой точки — "
-            "положение на экране не важно.<br><br>"
-            "<span style='color:#9689b9'>Совет: проведите курсор назад по последней линии, "
-            "чтобы отменить отрезок. ПКМ или Backspace — тоже отмена.</span>"
+            "Форма и ориентация должны совпадать; стартовая точка — любая. "
+            "Проведите назад по линии, чтобы отменить отрезок."
         )
         hint.setWordWrap(True)
         hint.setObjectName("Muted")
@@ -591,7 +648,7 @@ class RuneEditorDialog(QDialog):
         form.addLayout(buttons)
 
         self.name_edit.setMinimumWidth(250)
-        self.resize(960, 610)
+        self.resize(960, 720)
 
         shortcut = QShortcut(QKeySequence("Ctrl+Return"), self)
         shortcut.activated.connect(self._save)
@@ -618,41 +675,97 @@ class RuneEditorDialog(QDialog):
             if parent is not None:
                 center = parent.mapToGlobal(parent.rect().center())
                 self.move(center - self.rect().center())
-        if LINUX:
-            self._hypr_attempts = 0
-            self._hypr_timer.start()
+        self._hypr_attempts = 0
+        self._hypr_timer.start()
 
     def _hypr_try(self) -> None:
-        if _hypr_try_float(self, "руна", 960, 610, allow_modal=True):
+        if _hypr_try_float(self, "руна", 960, 720, allow_modal=True):
             return
         if self._hypr_attempts < 6:
             self._hypr_attempts += 1
             self._hypr_timer.start(100)
 
+    def _choose_rofi(self) -> None:
+        rofi = shutil.which("rofi")
+        if rofi is None:
+            self._show_error("rofi не найден в PATH.")
+            return
+        self._stop_rofi()
+        entries = _desktop_commands()
+        lines = [f"{name}  —  {command}" for name, command in entries]
+        self._rofi = QProcess(self)
+        self._rofi.setProgram(rofi)
+        self._rofi.setArguments(["-dmenu", "-i", "-p", "Программа или команда"])
+        self._rofi.finished.connect(self._rofi_finished)
+        self._rofi.errorOccurred.connect(self._rofi_error)
+        self._rofi_data = ("\n".join(lines) + "\n").encode("utf-8")
+        # rofi must be above the always-on-top dialog and needs focus, so hide
+        # our windows for a moment.
+        self._rofi_parent = self.parentWidget()
+        self.hide()
+        if self._rofi_parent is not None:
+            self._rofi_parent.hide()
+        QTimer.singleShot(90, self._start_rofi)
+
+    def _start_rofi(self) -> None:
+        if self._rofi is None:
+            return
+        self._rofi.start()
+        if not self._rofi.waitForStarted(1500):
+            self._rofi_error(QProcess.FailedToStart)
+            return
+        self._rofi.write(getattr(self, "_rofi_data", b""))
+        self._rofi.closeWriteChannel()
+
+    def _restore_after_rofi(self) -> None:
+        self.show()
+        if self._rofi_parent is not None:
+            self._rofi_parent.show()
+            self._rofi_parent.raise_()
+        self.raise_()
+        self.activateWindow()
+
+    def _stop_rofi(self) -> None:
+        if self._rofi is not None:
+            try:
+                if self._rofi.state() != QProcess.NotRunning:
+                    self._rofi.kill()
+            except RuntimeError:
+                pass
+            self._rofi = None
+
+    def _rofi_error(self, _error) -> None:
+        self._restore_after_rofi()
+        self._stop_rofi()
+        self._show_error("Не удалось открыть rofi.")
+
+    def _rofi_finished(self, _code: int, _status) -> None:
+        if self._rofi is None:
+            return
+        output = bytes(self._rofi.readAllStandardOutput()).decode("utf-8", "replace").strip()
+        self._restore_after_rofi()
+        self._rofi.deleteLater()
+        self._rofi = None
+        if not output:
+            return
+        command = output.split("  —  ", 1)[-1].strip()
+        if command:
+            self.target_edit.setText(command)
+            self.target_edit.setToolTip(command)
+            self.args_edit.clear()
+
     def _browse(self) -> None:
         initial = self.target_edit.text().strip().strip('"')
-        directory = ""
+        directory = str(Path.home())
         if initial and os.path.exists(initial):
             directory = str(Path(initial).parent)
-        elif LINUX:
-            if os.path.isdir("/usr/bin"):
-                directory = "/usr/bin"
-            else:
-                directory = str(Path.home())
-        elif sys.platform == "win32":
-            pf = os.environ.get("ProgramFiles", r"C:\Program Files")
-            if os.path.isdir(pf):
-                directory = pf
-        file_filter = (
-            "Программы (*.desktop *.sh *.AppImage);;Все файлы (*)"
-            if LINUX else
-            "Программы (*.exe *.lnk *.bat *.cmd *.com *.ps1);;Все файлы (*.*)"
-        )
+        elif os.path.isdir("/usr/bin"):
+            directory = "/usr/bin"
         path, _ = QFileDialog.getOpenFileName(
             self,
             "Выберите программу",
             directory,
-            file_filter,
+            "Программы (*.desktop *.sh *.AppImage);;Все файлы (*)",
         )
         if path:
             self.target_edit.setText(os.path.normpath(path))
@@ -718,12 +831,9 @@ class SettingsWindow(QWidget):
         self._hypr_timer.timeout.connect(self._hypr_try)
         self._hypr_attempts = 0
 
-        if LINUX:
-            # A dialog is floated by Hyprland; a plain Window would be tiled.
-            self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint
-                                | Qt.WindowStaysOnTopHint)
-        else:
-            self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint)
+        # A dialog is floated by Hyprland; a plain Window would be tiled.
+        self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint
+                            | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setWindowTitle("RuneCast — настройки")
         self.resize(1140, 760)
@@ -754,13 +864,12 @@ class SettingsWindow(QWidget):
         h.addLayout(titles)
         h.addStretch(1)
 
-        self.hotkey_chip = QLabel("WIN + R + D")
+        self.hotkey_chip = QLabel("WIN + D")
         self.hotkey_chip.setObjectName("ChipAccent")
-        self.hotkey_chip.setToolTip("Глобальная комбинация для открытия этого окна")
+        self.hotkey_chip.setToolTip("Win+D — сетка рун; Win+Shift+D — это окно")
         h.addWidget(self.hotkey_chip)
 
-        hide_hint = ("Скрыть (открыть снова по Win + R + D)" if LINUX
-                     else "Свернуть в трей (приложение продолжит работать)")
+        hide_hint = "Скрыть (открыть снова по Win + Shift + D)"
         minimize = QPushButton("—")
         minimize.setObjectName("WindowButton")
         minimize.setToolTip(hide_hint)
@@ -851,45 +960,19 @@ class SettingsWindow(QWidget):
         btitle.setObjectName("SectionTitle")
         b.addWidget(btitle)
 
-        self.desktop_only = QCheckBox("Рисовать только на рабочем столе")
-        self.desktop_only.setToolTip("Если выключить — боковая кнопка будет открывать руны поверх любого окна")
-        self.desktop_only.toggled.connect(lambda v: self._mutate("desktop_only", v))
-        b.addWidget(self.desktop_only)
-
         self.full_grid = QCheckBox("Показывать всю сетку точек")
+        self.full_grid.setToolTip("Сетка всегда рисуется поверх любых окон")
         self.full_grid.toggled.connect(lambda v: self._mutate("full_grid", v))
         b.addWidget(self.full_grid)
 
-        self.win_r_d = QCheckBox("Открывать настройки по Win + R + D")
-        if LINUX:
-            self.win_r_d.setToolTip(
-                "Win + R в Hyprland обычно открывает rofi. Если сразу добавить D, "
-                "RuneCast закроет rofi и покажет настройки. "
-                "Дополнительно работает Win + Shift + R."
-            )
-        else:
-            self.win_r_d.setToolTip(
-                "Windows всегда сначала открывает «Выполнить» — RuneCast сразу закрывает его. "
-                "Если мешает, отключите: настройки останутся в меню трея."
-            )
-        self.win_r_d.toggled.connect(self._on_win_r_d)
-        b.addWidget(self.win_r_d)
-
-        self.autostart_box = QCheckBox("Запускать вместе с Windows")
-        self.autostart_box.toggled.connect(self._on_autostart)
-        if not autostart.is_supported():
-            self.autostart_box.setVisible(False)
-        b.addWidget(self.autostart_box)
-
         b.addSpacing(2)
-        side_label = QLabel("БОКОВАЯ КНОПКА МЫШИ")
-        side_label.setObjectName("SectionTitle")
-        b.addWidget(side_label)
-        self.side_combo = QComboBox()
-        for mode in SIDE_MODES:
-            self.side_combo.addItem(SIDE_MODE_LABELS[mode], mode)
-        self.side_combo.currentIndexChanged.connect(self._on_side_mode)
-        b.addWidget(self.side_combo)
+        keys_label = QLabel("ГОРЯЧИЕ КЛАВИШИ")
+        keys_label.setObjectName("SectionTitle")
+        b.addWidget(keys_label)
+        keys = QLabel("Win + D — открыть/закрыть сетку\n"
+                      "Win + Shift + D — настройки")
+        keys.setObjectName("Muted")
+        b.addWidget(keys)
 
         b.addSpacing(2)
         density_label = QLabel("ПЛОТНОСТЬ СЕТКИ")
@@ -916,9 +999,9 @@ class SettingsWindow(QWidget):
         ht.setObjectName("SectionTitle")
         hc.addWidget(ht)
         help = QLabel(
-            "<b>1.</b> Откройте пустой рабочий стол.<br>"
-            "<b>2.</b> Зажмите боковую кнопку мыши — появится сетка.<br>"
-            "<b>3.</b> Ведите курсор по точкам, отпустите — программа запустится."
+            "<b>1.</b> Нажмите Win + D — сетка появится поверх любых окон.<br>"
+            "<b>2.</b> Зажмите ЛКМ и ведите по точкам.<br>"
+            "<b>3.</b> Отпустите ЛКМ — руна применится. Esc/ПКМ — отмена."
         )
         help.setWordWrap(True)
         help.setStyleSheet("font-size: 12px;")
@@ -939,7 +1022,7 @@ class SettingsWindow(QWidget):
         open_folder.clicked.connect(self._open_config_folder)
         footer.addWidget(open_folder)
         footer.addStretch(1)
-        tray = QPushButton("Скрыть" if LINUX else "В трей")
+        tray = QPushButton("Скрыть")
         tray.setToolTip(hide_hint)
         tray.clicked.connect(self.hide_to_tray)
         footer.addWidget(tray)
@@ -961,9 +1044,8 @@ class SettingsWindow(QWidget):
         if not self._centered:
             self._centered = True
             self.center_on_cursor_screen()
-        if LINUX:
-            self._hypr_attempts = 0
-            self._hypr_timer.start()
+        self._hypr_attempts = 0
+        self._hypr_timer.start()
 
     def _hypr_try(self) -> None:
         if _hypr_try_float(self, "настройки", 1140, 760):
@@ -1011,25 +1093,13 @@ class SettingsWindow(QWidget):
     def reload(self) -> None:
         cfg = self.store.config
 
-        for widget in (self.desktop_only, self.full_grid, self.win_r_d,
-                       self.autostart_box, self.side_combo, self.density_slider):
+        for widget in (self.full_grid, self.density_slider):
             widget.blockSignals(True)
         try:
-            self.desktop_only.setChecked(cfg.desktop_only)
             self.full_grid.setChecked(cfg.full_grid)
-            self.win_r_d.setChecked(cfg.win_r_d)
-            if autostart.is_supported():
-                actual = autostart.is_enabled()
-                cfg.autostart = actual
-                self.autostart_box.setChecked(actual)
-            else:
-                self.autostart_box.setChecked(False)
-            index = self.side_combo.findData(cfg.side_buttons)
-            self.side_combo.setCurrentIndex(max(0, index))
             self.density_slider.setValue(round(cfg.grid_density * 100))
         finally:
-            for widget in (self.desktop_only, self.full_grid, self.win_r_d,
-                           self.autostart_box, self.side_combo, self.density_slider):
+            for widget in (self.full_grid, self.density_slider):
                 widget.blockSignals(False)
 
         self._update_hotkey_chip()
@@ -1037,7 +1107,7 @@ class SettingsWindow(QWidget):
         self._rebuild_cards()
 
     def _update_hotkey_chip(self) -> None:
-        self.hotkey_chip.setText("WIN + R + D" if self.store.config.win_r_d else "МЕНЮ В ТРЕЕ")
+        self.hotkey_chip.setText("WIN + D")
 
     def _rebuild_cards(self) -> None:
         while self.cards.count():
@@ -1141,25 +1211,6 @@ class SettingsWindow(QWidget):
             box.exec()
 
     # ------------------------------------------------------------- settings
-
-    def _on_side_mode(self, _index: int) -> None:
-        self._mutate("side_buttons", self.side_combo.currentData())
-
-    def _on_win_r_d(self, checked: bool) -> None:
-        self._mutate("win_r_d", checked)
-        self._update_hotkey_chip()
-
-    def _on_autostart(self, checked: bool) -> None:
-        if autostart.is_supported():
-            autostart.set_enabled(checked)
-            actual = autostart.is_enabled()
-            if actual != checked:
-                self.autostart_box.blockSignals(True)
-                self.autostart_box.setChecked(actual)
-                self.autostart_box.blockSignals(False)
-                self._flash("Не удалось изменить автозапуск")
-                return
-        self._mutate("autostart", checked)
 
     def _on_density_preview(self, value: int) -> None:
         self.density_value.setText(f"{value}%")
