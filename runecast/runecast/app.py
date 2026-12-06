@@ -14,7 +14,7 @@ from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
-from . import launcher, render, theme
+from . import hyprland, launcher, render, theme
 from .config import ConfigStore
 from .overlay import OverlayWindow
 from .settings_ui import SettingsWindow
@@ -47,6 +47,8 @@ class RuneCastApp(QObject):
         self._tray: Optional[QSystemTrayIcon] = None
         self._tray_menu: Optional[QMenu] = None
         self._pause_action = None
+        self._special_name = ""
+        self._special_opened = False
 
         self._server = QLocalServer(self)
         QLocalServer.removeServer(SINGLE_INSTANCE_NAME)
@@ -94,6 +96,7 @@ class RuneCastApp(QObject):
 
     def _connect(self) -> None:
         self.overlay.finished.connect(self._on_rune_finished)
+        self.overlay.closed.connect(self._on_overlay_closed)
         self.settings.config_changed.connect(self.apply_config)
         self.settings.quit_requested.connect(self.quit)
         self.settings.notify.connect(self._notify)
@@ -162,6 +165,56 @@ class RuneCastApp(QObject):
         screen = QGuiApplication.screenAt(pos) or QGuiApplication.primaryScreen()
         if not self.overlay.show_grid(screen, pos):
             log.warning("Could not open the rune overlay")
+            return
+        name = hyprland.safe_special(self.config.special_workspace)
+        if name:
+            self._special_name = name
+            self._special_opened = False
+            QTimer.singleShot(120, lambda: self._place_special(name))
+
+    def _place_special(self, name: str, attempt: int = 0) -> None:
+        """Move the overlay to a Hyprland special workspace and reveal it."""
+        if not self.overlay.is_active or not hyprland.available():
+            return
+        info = hyprland.active_window() or {}
+        if info.get("class") != "runecast" or info.get("title") != "RuneCast":
+            if attempt < 5:
+                QTimer.singleShot(90, lambda: self._place_special(name, attempt + 1))
+            return
+        was_visible = hyprland.special_visible(name)
+        self._special_opened = not was_visible
+        hyprland.move_active_to_special(name)
+        QTimer.singleShot(220, lambda: self._ensure_special(name))
+
+    def _ensure_special(self, name: str) -> None:
+        if not self.overlay.is_active:
+            return
+        if not hyprland.special_visible(name):
+            hyprland.toggle_special(name)
+            QTimer.singleShot(260, lambda: self._verify_special(name))
+        else:
+            self._focus_overlay()
+
+    def _verify_special(self, name: str) -> None:
+        if not self.overlay.is_active:
+            return
+        if not hyprland.special_visible(name):
+            # One compositor toggle can land during the workspace animation.
+            hyprland.toggle_special(name)
+        QTimer.singleShot(220, self._focus_overlay)
+
+    def _focus_overlay(self) -> None:
+        if self.overlay.is_active:
+            self.overlay.raise_()
+            self.overlay.activateWindow()
+
+    def _on_overlay_closed(self) -> None:
+        name = self._special_name
+        opened = self._special_opened
+        self._special_name = ""
+        self._special_opened = False
+        if opened and name and hyprland.available() and hyprland.special_visible(name):
+            hyprland.toggle_special(name)
 
     def _on_rune_finished(self, points) -> None:
         log.info("Rune pattern: %s", points)

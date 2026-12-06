@@ -37,6 +37,7 @@ class OverlayWindow(QWidget):
     """The Hex-Casting-style drawing surface."""
 
     finished = Signal(object)  # list[[q, r], ...] on left-button release
+    closed = Signal()
 
     def __init__(self, config: AppConfig) -> None:
         super().__init__(None)
@@ -133,12 +134,15 @@ class OverlayWindow(QWidget):
         self.update()
 
     def cancel(self) -> None:
+        was_active = self._active
         self._active = False
         self._builder = None
         self._drawing = False
         self._timer.stop()
         self.hide()
         self._cache = None
+        if was_active:
+            self.closed.emit()
 
     # ------------------------------------------------------------- events
 
@@ -244,7 +248,7 @@ class OverlayWindow(QWidget):
         pm.fill(Qt.transparent)
         p = QPainter(pm)
         p.setRenderHint(QPainter.Antialiasing, True)
-        render.paint_veil(p, self._local_rect, None)
+        render.paint_veil(p, self._local_rect, None, opacity=self._config.veil)
         render.paint_grid(
             p,
             self._local_rect,

@@ -127,7 +127,7 @@ def overlay_preview() -> QImage:
     screen_pts = render.convert_points(pts, hex_size, origin)
     cursor = QPointF(screen_pts[-1][0] + hex_size * 0.7, screen_pts[-1][1] - hex_size * 0.15)
 
-    render.paint_veil(p, rect, cursor)
+    render.paint_veil(p, rect, cursor, opacity=0.08)
     render.paint_grid(p, rect, hex_size, origin, cursor=cursor,
                       used={tuple(x) for x in pts}, full_grid=True, faint=1.0)
     render.paint_rune(

@@ -97,6 +97,8 @@ class AppConfig:
     runes: list[Rune] = field(default_factory=list)
     full_grid: bool = True
     grid_density: float = 1.0
+    veil: float = 0.0
+    special_workspace: str = ""
     version: int = CONFIG_VERSION
 
     @classmethod
@@ -107,6 +109,11 @@ class AppConfig:
             cfg.grid_density = min(1.6, max(0.6, float(data.get("grid_density", 1.0))))
         except (TypeError, ValueError):
             cfg.grid_density = 1.0
+        try:
+            cfg.veil = min(0.8, max(0.0, float(data.get("veil", 0.0))))
+        except (TypeError, ValueError):
+            cfg.veil = 0.0
+        cfg.special_workspace = str(data.get("special_workspace") or "").strip()[:40]
         runes = data.get("runes")
         if isinstance(runes, list):
             for item in runes:
@@ -129,6 +136,8 @@ class AppConfig:
             "runes": [r.to_dict() for r in self.runes],
             "full_grid": self.full_grid,
             "grid_density": self.grid_density,
+            "veil": self.veil,
+            "special_workspace": self.special_workspace,
         }
 
     def find(self, rune_id: str) -> Rune | None:

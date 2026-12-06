@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 from typing import Optional
@@ -75,3 +76,58 @@ def active_is_runecast() -> bool:
         return info.get("class") == "runecast" and int(info.get("fullscreen", 0)) == 0
     except (TypeError, ValueError):
         return False
+
+
+def safe_special(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]", "", (name or "").strip())[:40]
+
+
+def _json(command: str):
+    if not available():
+        return None
+    result = _run(["hyprctl", command, "-j"])
+    if result is None or result.returncode != 0:
+        return None
+    try:
+        return json.loads(result.stdout)
+    except (TypeError, ValueError):
+        return None
+
+
+def special_visible(name: str) -> bool:
+    name = safe_special(name)
+    if not name:
+        return False
+    monitors = _json("monitors")
+    if not isinstance(monitors, list):
+        return False
+    target = f"special:{name}"
+    for monitor in monitors:
+        special = monitor.get("specialWorkspace") or {}
+        if special.get("name") in (target, name):
+            return True
+    return False
+
+
+def move_active_to_special(name: str) -> bool:
+    name = safe_special(name)
+    if not name:
+        return False
+    return dispatch(
+        f'hl.dsp.window.move({{ workspace = "special:{name}", silent = true }})'
+    )
+
+
+def toggle_special(name: str) -> bool:
+    name = safe_special(name)
+    if not name:
+        return False
+    return dispatch(f'hl.dsp.workspace.toggle_special("{name}")')
+
+
+def active_is_overlay() -> bool:
+    info = active_window()
+    if not info:
+        return False
+    return (info.get("class") == "runecast"
+            and info.get("title") == "RuneCast")

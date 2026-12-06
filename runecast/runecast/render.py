@@ -71,29 +71,33 @@ def palette_for(kind: str) -> tuple[QColor, QColor]:
 # ---------------------------------------------------------------- background
 
 
-def paint_veil(painter: QPainter, rect: QRectF, cursor: QPointF | None = None) -> None:
-    """Dark translucent veil with a purple sheen and a vignette."""
+def paint_veil(painter: QPainter, rect: QRectF, cursor: QPointF | None = None,
+               opacity: float = 1.0) -> None:
+    """Optional dark veil. opacity=0 means fully transparent (windows visible)."""
+    opacity = clamp(opacity, 0.0, 1.0)
+    if opacity <= 0.005:
+        return
     painter.save()
     painter.setRenderHint(QPainter.Antialiasing, True)
-    painter.fillRect(rect, QColor(7, 5, 12, 196))
+    painter.fillRect(rect, QColor(7, 5, 12, int(196 * opacity)))
 
     grad = QLinearGradient(rect.topLeft(), rect.bottomRight())
-    grad.setColorAt(0.0, QColor(56, 30, 96, 58))
+    grad.setColorAt(0.0, QColor(56, 30, 96, int(58 * opacity)))
     grad.setColorAt(0.45, QColor(12, 8, 20, 0))
-    grad.setColorAt(1.0, QColor(82, 34, 104, 44))
+    grad.setColorAt(1.0, QColor(82, 34, 104, int(44 * opacity)))
     painter.fillRect(rect, grad)
 
     center = cursor if cursor is not None else rect.center()
     radius = max(rect.width(), rect.height()) * 0.55
     halo = QRadialGradient(center, radius)
-    halo.setColorAt(0.0, QColor(120, 70, 190, 26))
-    halo.setColorAt(0.55, QColor(80, 40, 140, 10))
+    halo.setColorAt(0.0, QColor(120, 70, 190, int(26 * opacity)))
+    halo.setColorAt(0.55, QColor(80, 40, 140, int(10 * opacity)))
     halo.setColorAt(1.0, QColor(0, 0, 0, 0))
     painter.fillRect(rect, halo)
 
     vignette = QRadialGradient(rect.center(), max(rect.width(), rect.height()) * 0.78)
     vignette.setColorAt(0.35, QColor(0, 0, 0, 0))
-    vignette.setColorAt(1.0, QColor(0, 0, 0, 105))
+    vignette.setColorAt(1.0, QColor(0, 0, 0, int(105 * opacity)))
     painter.fillRect(rect, vignette)
     painter.restore()
 
@@ -149,6 +153,9 @@ def paint_grid(
                 if (x < rect.left() - hex or x > rect.right() + hex or
                         y < rect.top() - hex or y > rect.bottom() + hex):
                     continue
+                shadow_alpha = 9 if (q, r) in used else int(46 * faint)
+                painter.setBrush(QColor(0, 0, 0, shadow_alpha))
+                painter.drawPolygon(_hexagon(x, y, base_radius * 1.8))
                 if (q, r) in used:
                     painter.setBrush(QColor(210, 200, 220, 13))
                 else:
@@ -178,6 +185,8 @@ def paint_grid(
                     int(255 * lerp(0.7, 0.9, t)),
                     int(255 * t),
                 )
+                painter.setBrush(QColor(0, 0, 0, int(90 * t)))
+                painter.drawPolygon(_hexagon(x, y, radius * 2.4))
                 if t > 0.3:
                     painter.setBrush(QColor(color.red(), color.green(), color.blue(),
                                             int(46 * t)))
@@ -264,6 +273,14 @@ def paint_rune(
         path = zappy_path(screen_points, hex, time, wobble)
         core = screen_color(tail), screen_color(head)
 
+        if glow:
+            dark = QPen(QColor(0, 0, 0, 115), max(2.0, hex * 0.20))
+            dark.setCapStyle(Qt.RoundCap)
+            dark.setJoinStyle(Qt.RoundJoin)
+            painter.setPen(dark)
+            painter.setBrush(Qt.NoBrush)
+            painter.drawPath(path)
+
         layers: list[tuple[float, int, QColor, QColor]] = []
         if glow:
             layers.append((0.36, 20, tail, head))
@@ -283,6 +300,8 @@ def paint_rune(
         for i in range(1, count):
             x, y = screen_points[i]
             painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(0, 0, 0, 95))
+            painter.drawPolygon(_hexagon(x, y, node_radius * 2.7))
             painter.setBrush(with_alpha(head, 32))
             painter.drawPolygon(_hexagon(x, y, node_radius * 2.1))
             painter.setBrush(with_alpha(head, 235))
@@ -292,6 +311,8 @@ def paint_rune(
         x, y = screen_points[0]
         start_radius = max(2.0, hex * 0.105)
         painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(0, 0, 0, 115))
+        painter.drawPolygon(_hexagon(x, y, start_radius * 2.8))
         painter.setBrush(QColor(91, 123, 215, 54))
         painter.drawPolygon(_hexagon(x, y, start_radius * 2.4))
         painter.setBrush(QColor(91, 123, 215, 180))

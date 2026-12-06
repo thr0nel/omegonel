@@ -822,6 +822,10 @@ class SettingsWindow(QWidget):
         self._density_timer.setSingleShot(True)
         self._density_timer.setInterval(260)
         self._density_timer.timeout.connect(self._commit_density)
+        self._veil_timer = QTimer(self)
+        self._veil_timer.setSingleShot(True)
+        self._veil_timer.setInterval(260)
+        self._veil_timer.timeout.connect(self._commit_veil)
         self._flash_timer = QTimer(self)
         self._flash_timer.setSingleShot(True)
         self._flash_timer.timeout.connect(lambda: self._status.setText(""))
@@ -988,6 +992,40 @@ class SettingsWindow(QWidget):
         self.density_slider.sliderReleased.connect(self._commit_density)
         b.addWidget(self.density_slider)
         b.addWidget(self.density_value)
+
+        b.addSpacing(2)
+        veil_label = QLabel("ЗАТЕМНЕНИЕ ФОНА")
+        veil_label.setObjectName("SectionTitle")
+        b.addWidget(veil_label)
+        self.veil_value = QLabel("0% · окна видны")
+        self.veil_value.setObjectName("Dim")
+        self.veil_slider = QSlider(Qt.Horizontal)
+        self.veil_slider.setRange(0, 80)
+        self.veil_slider.setSingleStep(5)
+        self.veil_slider.setValue(0)
+        self.veil_slider.valueChanged.connect(self._on_veil_preview)
+        self.veil_slider.sliderReleased.connect(self._commit_veil)
+        b.addWidget(self.veil_slider)
+        b.addWidget(self.veil_value)
+
+        b.addSpacing(2)
+        special_label = QLabel("СПЕЦ. WORKSPACE")
+        special_label.setObjectName("SectionTitle")
+        b.addWidget(special_label)
+        self.special_edit = QLineEdit()
+        self.special_edit.setPlaceholderText("пусто — текущий; например runecast")
+        self.special_edit.setToolTip(
+            "Если указать имя, Win+D разместит сетку на special:<имя> и покажет "
+            "её поверх всех окон. На special действует blur.special из Hyprland."
+        )
+        self.special_edit.editingFinished.connect(self._commit_special)
+        b.addWidget(self.special_edit)
+        special_hint = QLabel(
+            "<span style='color:#8f83b5; font-size:11px'>"
+            "Сетка будет на отдельном спец-столе и выше обычных окон.</span>"
+        )
+        special_hint.setWordWrap(True)
+        b.addWidget(special_hint)
         side.addWidget(behaviour)
 
         help_card = QFrame()
@@ -1093,17 +1131,22 @@ class SettingsWindow(QWidget):
     def reload(self) -> None:
         cfg = self.store.config
 
-        for widget in (self.full_grid, self.density_slider):
+        for widget in (self.full_grid, self.density_slider, self.veil_slider,
+                       self.special_edit):
             widget.blockSignals(True)
         try:
             self.full_grid.setChecked(cfg.full_grid)
             self.density_slider.setValue(round(cfg.grid_density * 100))
+            self.veil_slider.setValue(round(cfg.veil * 100))
+            self.special_edit.setText(cfg.special_workspace)
         finally:
-            for widget in (self.full_grid, self.density_slider):
+            for widget in (self.full_grid, self.density_slider, self.veil_slider,
+                           self.special_edit):
                 widget.blockSignals(False)
 
         self._update_hotkey_chip()
         self._update_density_label()
+        self._update_veil_label()
         self._rebuild_cards()
 
     def _update_hotkey_chip(self) -> None:
@@ -1224,6 +1267,32 @@ class SettingsWindow(QWidget):
     def _commit_density(self) -> None:
         self._density_timer.stop()
         self.store.config.grid_density = self.density_slider.value() / 100.0
+        self.store.save()
+        self.config_changed.emit()
+
+    def _on_veil_preview(self, value: int) -> None:
+        self._update_veil_label(value)
+        self.store.config.veil = value / 100.0
+        self._veil_timer.start()
+
+    def _update_veil_label(self, value: int | None = None) -> None:
+        if value is None:
+            value = round(self.store.config.veil * 100)
+        if value <= 0:
+            self.veil_value.setText("0% · окна видны")
+        else:
+            self.veil_value.setText(f"{value}%")
+
+    def _commit_veil(self) -> None:
+        self._veil_timer.stop()
+        self.store.config.veil = self.veil_slider.value() / 100.0
+        self.store.save()
+        self.config_changed.emit()
+
+    def _commit_special(self) -> None:
+        name = hyprland.safe_special(self.special_edit.text())
+        self.special_edit.setText(name)
+        self.store.config.special_workspace = name
         self.store.save()
         self.config_changed.emit()
 
