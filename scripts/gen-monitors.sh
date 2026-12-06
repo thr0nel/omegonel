@@ -38,13 +38,25 @@ while (($#)); do
 done
 
 default_config() {
-    cat <<'EOF'
+    # На ноутбуке панель часто HiDPI: Hyprland умеет scale = "auto" по PPI.
+    # На десктопе оставляем 1, чтобы не менять привычный размер интерфейса.
+    local laptop=0 scale='1'
+    case "$(cat /sys/class/dmi/id/chassis_type 2>/dev/null || true)" in
+        8|9|10|14|30|31|32) laptop=1 ;;
+    esac
+    if compgen -G "/sys/class/power_supply/BAT*" >/dev/null; then
+        laptop=1
+    fi
+    (( laptop )) && scale='"auto"'
+
+    cat <<EOF
 -- Универсальный вариант: Hyprland сам выберет preferred-режим.
+-- $( (( laptop )) && echo 'Ноутбук: scale=auto подбирает масштаб по PPI.' || echo 'Десктоп: scale=1.' )
 hl.monitor({
 	output = "",
 	mode = "preferred",
 	position = "auto",
-	scale = 1,
+	scale = $scale,
 })
 EOF
 }
@@ -55,12 +67,15 @@ if [[ "$MODE" != default ]] && command -v hyprctl >/dev/null 2>&1 && command -v 
     if [[ -n "$monitors_json" && "$monitors_json" != "[]" ]]; then
         generated="$(jq -r '
             .[] |
-            "hl.monitor({",
-            "\toutput = \"" + .name + "\",",
-            "\tmode = \"" + (.width|tostring) + "x" + (.height|tostring) + "@" + (.refreshRate|tostring) + "\",",
-            "\tposition = \"" + (.x|tostring) + "x" + (.y|tostring) + "\",",
-            "\tscale = " + (.scale|tostring),
-            "})"
+            select((.disabled // false) == false) |
+            select((.width // 0) > 0 and (.height // 0) > 0) |
+            "hl.monitor({\n" +
+            "\toutput = \"" + .name + "\",\n" +
+            "\tmode = \"" + (.width|tostring) + "x" + (.height|tostring) + "@" + (.refreshRate|tostring) + "\",\n" +
+            "\tposition = \"" + (.x|tostring) + "x" + (.y|tostring) + "\",\n" +
+            "\tscale = " + (.scale|tostring) +
+            (if ((.transform // 0) != 0) then ",\n\ttransform = " + (.transform|tostring) else "" end) +
+            "\n})"
         ' <<<"$monitors_json" 2>/dev/null | awk '
             /^hl\.monitor\(\{$/ { if (seen++) print "" }
             { print }

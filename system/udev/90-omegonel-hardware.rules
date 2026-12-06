@@ -1,0 +1,19 @@
+# ============================================================================
+#  omegonel — права на оборудование без root-пароля
+# ============================================================================
+#  Ставится в /etc/udev/rules.d/90-omegonel-hardware.rules скриптом
+#  scripts/hw-setup.sh (вызывается установщиком).
+#
+#  * яркость встроенной панели — группа video;
+#  * подсветка клавиатуры (ASUS, Dell, HP, Lenovo, ...) — группа video;
+#  * /dev/i2c-* — активной сессии (uaccess) для monbright/DDC/CI.
+# ============================================================================
+
+# Яркость панели
+ACTION=="add|change", SUBSYSTEM=="backlight", RUN+="/bin/chgrp video /sys/class/backlight/%k/brightness", RUN+="/bin/chmod 0664 /sys/class/backlight/%k/brightness"
+
+# Подсветка клавиатуры
+ACTION=="add|change", SUBSYSTEM=="leds", KERNEL=="*kbd_backlight", RUN+="/bin/chgrp video /sys/class/leds/%k/brightness", RUN+="/bin/chmod 0664 /sys/class/leds/%k/brightness"
+
+# Внешние мониторы по DDC/CI: доступ активному пользователю сессии
+SUBSYSTEM=="i2c-dev", TAG+="uaccess"

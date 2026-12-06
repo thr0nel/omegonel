@@ -133,7 +133,8 @@ qs ipc -c desktop call control toggle
   выполняет действия через `network_action.sh`; для защищённых сетей без
   сохранённого профиля пароль вводится прямо в карточке;
 * яркость: ползунок 0–100 %, читает `monbright get` и пишет
-  `monbright set <значение>` (DDC/CI);
+  `monbright set <значение>`; на ноутбуке — панель (sysfs), на десктопе —
+  внешний монитор (DDC/CI);
 * вывод звука: список sink'ов из `waybar/scripts/audio_devices.py`,
   переключение через `audio_action.sh` (default sink + перенос потоков);
 * питание: блокировка, выход, перезагрузка и выключение.

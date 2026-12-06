@@ -3,10 +3,13 @@
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-COMMON="${XDG_CONFIG_HOME:-$HOME/.config}/waybar/scripts/gpu-common.sh"
-[[ -r "$COMMON" ]] || COMMON="$SCRIPT_DIR/../config/waybar/scripts/gpu-common.sh"
+COMMON="$SCRIPT_DIR/../config/waybar/scripts/gpu-common.sh"
+[[ -r "$COMMON" ]] || COMMON="${XDG_CONFIG_HOME:-$HOME/.config}/waybar/scripts/gpu-common.sh"
 # shellcheck source=/dev/null
 [[ -r "$COMMON" ]] && . "$COMMON"
+
+# shellcheck source=/dev/null
+[[ -r "$SCRIPT_DIR/hw-detect.sh" ]] && . "$SCRIPT_DIR/hw-detect.sh"
 
 vendor="$(gpu_vendor 2>/dev/null || echo unknown)"
 name="$(gpu_name 2>/dev/null || echo GPU)"
@@ -14,8 +17,25 @@ busy="$(gpu_busy 2>/dev/null || echo '?')"
 temp="$(gpu_temp 2>/dev/null || echo '?')"
 mem="$(gpu_mem 2>/dev/null || true)"
 
-echo "GPU:      $name"
-echo "Драйвер:  $vendor"
+if declare -F hw_gpu_records >/dev/null 2>&1; then
+    first=1
+    while IFS='|' read -r hv hd hn hp; do
+        [[ -n "$hv" ]] || continue
+        if (( first )); then
+            echo "GPU:      $hn"
+            echo "Драйвер:  $hv"
+            first=0
+        else
+            echo "GPU+:     $hn [$hv/$hd]"
+        fi
+    done < <(hw_gpu_records 2>/dev/null)
+    if declare -F hw_hybrid >/dev/null 2>&1 && hw_hybrid; then
+        echo "Гибрид:   да ($(hw_gpu_vendors_all | tr '\n' ' ' | sed 's/ *$//'))"
+    fi
+else
+    echo "GPU:      $name"
+    echo "Драйвер:  $vendor"
+fi
 echo "Загрузка: ${busy}%"
 echo "Температура: ${temp}°C"
 if [[ -n "$mem" ]]; then

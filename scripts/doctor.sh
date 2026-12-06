@@ -70,6 +70,100 @@ if command -v vulkaninfo >/dev/null 2>&1; then
     vulkaninfo --summary 2>/dev/null | grep -E 'GPU|driverName|deviceName' | head -5 | sed 's/^/      /' || true
 fi
 
+hdr "Железо и ноутбук"
+if [[ -r "$REPO/scripts/hw-detect.sh" ]]; then
+    # shellcheck source=/dev/null
+    . "$REPO/scripts/hw-detect.sh"
+    ok "форм-фактор: $(hw_form_factor)"
+    ok "модель: $(hw_model) [$(hw_vendor)]"
+    ok "CPU: $(hw_cpu_vendor)"
+    while IFS='|' read -r hv hd hn hp; do
+        [[ -n "$hv" ]] && ok "GPU: $hn [$hv/$hd]"
+    done < <(hw_gpu_records 2>/dev/null)
+    hw_hybrid && ok "гибридная графика: $(hw_gpu_vendors_all | tr '\n' ' ' | sed 's/ *$//')"
+    if hw_is_laptop; then
+        if [[ -n "$(hw_backlight)" ]]; then
+            ok "подсветка панели: $(hw_backlight)"
+        else
+            bad "ноутбук без /sys/class/backlight — яркость клавишами не работает"
+        fi
+        if [[ -n "$(hw_kbd_backlights)" ]]; then
+            ok "подсветка клавиатуры: $(hw_kbd_backlights | tr '\n' ' ' | sed 's/ *$//')"
+        else
+            warn "подсветка клавиатуры не найдена (не у всех ноутбуков есть)"
+        fi
+        if [[ -n "$(hw_batteries)" ]]; then
+            bat="$(hw_batteries | head -n1)"
+            ok "батарея: $bat ($(hw_battery_capacity "$(basename "$bat")" 2>/dev/null || echo '?')%)"
+        else
+            bad "батарея не найдена"
+        fi
+    fi
+    if [[ -n "$(hw_platform_profile)" ]]; then
+        ok "platform_profile: $(hw_platform_profile) ($(hw_platform_profile_choices))"
+    fi
+    if hw_is_asus && hw_is_laptop; then
+        ok "ASUS: производитель определён"
+        for c in asusctl supergfxctl rog-control-center; do
+            if command -v "$c" >/dev/null 2>&1; then ok "$c"; else warn "$c не найден"; fi
+        done
+        for u in asusd supergfxd; do
+            if systemctl is-active --quiet "$u" 2>/dev/null; then ok "$u запущен"
+            elif systemctl is-enabled --quiet "$u" 2>/dev/null; then warn "$u включён, но не запущен"
+            else warn "$u не включён"; fi
+        done
+        bat="$(hw_batteries | head -n1)"
+        if [[ -n "$bat" && -r "/sys/class/power_supply/$bat/charge_control_end_threshold" ]]; then
+            ok "лимит заряда: $(cat "/sys/class/power_supply/$bat/charge_control_end_threshold")% (omegonel battery limit N)"
+        fi
+    fi
+    if id -nG 2>/dev/null | tr ' ' '\n' | grep -qx video; then
+        ok "пользователь в группе video"
+    else
+        warn "пользователь не в группе video (яркость/подсветка клавиатуры)"
+    fi
+    if id -nG 2>/dev/null | tr ' ' '\n' | grep -qx i2c; then
+        ok "пользователь в группе i2c"
+    else
+        warn "пользователь не в группе i2c (DDC/CI внешних мониторов)"
+    fi
+    if [[ -r /etc/udev/rules.d/90-omegonel-hardware.rules ]]; then
+        ok "udev-правила установлены"
+    else
+        warn "udev-правил нет: omegonel hardware --apply"
+    fi
+    if hw_has_i2c_dev; then ok "i2c-dev загружен"; else warn "i2c-dev не загружен"; fi
+    if [[ "$(hw_cpu_vendor)" == amd ]] && pacman -Q amd-ucode >/dev/null 2>&1; then
+        ok "amd-ucode установлен"
+    elif [[ "$(hw_cpu_vendor)" == intel ]] && pacman -Q intel-ucode >/dev/null 2>&1; then
+        ok "intel-ucode установлен"
+    else
+        warn "microcode для CPU не установлен"
+    fi
+    if [[ -f /etc/mkinitcpio.conf ]] && grep -qE '^HOOKS=.*\bmicrocode\b' /etc/mkinitcpio.conf; then
+        ok "microcode в mkinitcpio HOOKS"
+    elif [[ -f /etc/mkinitcpio.conf ]]; then
+        warn "microcode не добавлен в mkinitcpio HOOKS"
+    fi
+    if hw_gpu_has nvidia && [[ -r /sys/module/nvidia_drm/parameters/modeset ]]; then
+        if [[ "$(cat /sys/module/nvidia_drm/parameters/modeset)" == Y ]]; then
+            ok "nvidia_drm.modeset=1"
+        else
+            warn "nvidia_drm.modeset != 1 (Wayland может не работать)"
+        fi
+    fi
+    monbright="$(command -v monbright || true)"
+    if [[ -n "$monbright" ]]; then
+        if timeout 20 "$monbright" get >/dev/null 2>&1; then
+            ok "monbright: $(timeout 20 "$monbright" get 2>/dev/null)%"
+        else
+            warn "monbright не смог прочитать яркость"
+        fi
+    fi
+else
+    warn "scripts/hw-detect.sh не найден"
+fi
+
 hdr "Синтаксис скриптов"
 while IFS= read -r -d '' f; do
     first="$(head -n1 "$f" 2>/dev/null || true)"

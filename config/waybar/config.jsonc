@@ -12,7 +12,8 @@
 
     "modules-left": ["custom/sysinfo", "custom/clock", "custom/lang"],
     "modules-center": ["custom/notifications", "ext/workspaces", "custom/audio_toggle"],
-    "modules-right": ["custom/mpris", "pulseaudio", "custom/control"],
+    // custom/battery сам скрывается на десктопе (class=empty).
+    "modules-right": ["custom/mpris", "custom/battery", "pulseaudio", "custom/control"],
 
     "custom/sysinfo": {
         "exec": "~/.config/waybar/scripts/sysinfo.sh",
@@ -82,6 +83,19 @@
         "on-click-right": "playerctl play-pause",
         "on-scroll-up": "playerctl next",
         "on-scroll-down": "playerctl previous"
+    },
+
+    // Батарея ноутбука: заряд, зарядка, время до разряда.
+    // На десктопе модуль возвращает пустой текст и скрыт через CSS.
+    "custom/battery": {
+        "exec": "~/.config/waybar/scripts/battery.sh",
+        "return-type": "json",
+        "interval": 30,
+        "format": "{}",
+        "tooltip": true,
+        "hide-empty-text": true,
+        "on-click": "qs ipc -c desktop call control toggle",
+        "on-click-right": "qs ipc -c desktop call control toggle"
     },
 
     "pulseaudio": {

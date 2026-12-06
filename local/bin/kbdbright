@@ -1,0 +1,210 @@
+#!/usr/bin/env bash
+# ============================================================================
+#  kbdbright — подсветка клавиатуры ноутбука (ASUS, Dell, HP, Lenovo, ...)
+# ============================================================================
+#  Работает через sysfs /sys/class/leds/*kbd_backlight*, brightnessctl,
+#  а на ASUS — ещё и через asusctl/asusd (если sysfs недоступен).
+#
+#  Использование:
+#      kbdbright                 текущий уровень в процентах
+#      kbdbright get             только число
+#      kbdbright set 70          0–100 %
+#      kbdbright up [10]         ярче
+#      kbdbright down [10]       тусклее
+#      kbdbright toggle          вкл/выкл (запоминает прошлый уровень)
+#      kbdbright off | max
+#      kbdbright list            список найденных устройств
+#
+#  Переменная KBD_BACKLIGHT_DEVICE=asus::kbd_backlight — конкретное устройство.
+# ============================================================================
+set -uo pipefail
+
+RUNTIME="${XDG_RUNTIME_DIR:-/tmp}/omegonel-kbd"
+STATE="$RUNTIME/last"
+mkdir -p "$RUNTIME" 2>/dev/null || true
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+find_leds() {
+    local d name
+    for d in /sys/class/leds/*; do
+        [[ -e "$d" ]] || continue
+        name="$(basename "$d")"
+        case "$name" in
+            *kbd_backlight*|*keyboard_backlight*|*kbd*backlight*) printf '%s\n' "$name" ;;
+        esac
+    done
+}
+
+pick_led() {
+    local wanted="${KBD_BACKLIGHT_DEVICE:-}" name
+    if [[ -n "$wanted" ]]; then
+        printf '%s\n' "$wanted"
+        return 0
+    fi
+    for wanted in 'asus::kbd_backlight' 'asus::kbd_backlight2' \
+                   'platform::kbd_backlight' 'smc::kbd_backlight' \
+                   'dell::kbd_backlight' 'hp::kbd_backlight' \
+                   'lenovo::kbd_backlight'; do
+        [[ -e "/sys/class/leds/$wanted" ]] && { printf '%s\n' "$wanted"; return 0; }
+    done
+    name="$(find_leds | head -n1)"
+    [[ -n "$name" ]] && { printf '%s\n' "$name"; return 0; }
+    return 1
+}
+
+read_int() {
+    [[ -r "$1" ]] || return 1
+    local value
+    value="$(cat "$1" 2>/dev/null || true)"
+    [[ "$value" =~ ^[0-9]+$ ]] || return 1
+    printf '%s\n' "$value"
+}
+
+get_raw() {
+    local led="$1"
+    read_int "/sys/class/leds/$led/brightness"
+}
+
+get_max() {
+    local led="$1"
+    read_int "/sys/class/leds/$led/max_brightness"
+}
+
+get_percent() {
+    local led="$1" raw max
+    raw="$(get_raw "$led" 2>/dev/null || true)"
+    max="$(get_max "$led" 2>/dev/null || true)"
+    [[ -n "$raw" && -n "$max" && "$max" -gt 0 ]] || return 1
+    printf '%s\n' "$(( (raw * 100 + max / 2) / max ))"
+}
+
+write_raw() {
+    local led="$1" raw="$2"
+    if printf '%s' "$raw" > "/sys/class/leds/$led/brightness" 2>/dev/null; then
+        return 0
+    fi
+    if have brightnessctl; then
+        brightnessctl -d "$led" -q set "$raw" >/dev/null 2>&1 && return 0
+    fi
+    # ASUS: asusd работает от root и умеет менять уровень без sudo.
+    if [[ "$led" == asus::* ]] && have asusctl; then
+        local max level
+        max="$(get_max "$led" 2>/dev/null || echo 3)"
+        (( max > 0 )) || max=3
+        level=$(( (raw * max + 50) / 100 ))
+        asusctl -k level "$level" >/dev/null 2>&1 && return 0
+    fi
+    return 1
+}
+
+set_percent() {
+    local led="$1" value="$2" max raw
+    max="$(get_max "$led" 2>/dev/null || echo 0)"
+    (( max > 0 )) || max=100
+    (( value < 0 )) && value=0
+    (( value > 100 )) && value=100
+    raw=$(( (value * max + 50) / 100 ))
+    write_raw "$led" "$raw"
+}
+
+usage() {
+    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+main() {
+    local led mode value
+    if ! led="$(pick_led)"; then
+        printf 'kbdbright: подсветка клавиатуры не найдена\n' >&2
+        return 2
+    fi
+
+    mode="${1:-get}"
+    case "$mode" in
+        -h|--help|help)
+            usage
+            return 0
+            ;;
+        list|devices)
+            find_leds | while IFS= read -r name; do
+                printf '%s: %s%% (max %s)\n' "$name" \
+                    "$(get_percent "$name" 2>/dev/null || echo '?')" \
+                    "$(get_max "$name" 2>/dev/null || echo '?')"
+            done
+            return 0
+            ;;
+        get|status|current)
+            value="$(get_percent "$led")" || {
+                printf 'kbdbright: не удалось прочитать уровень\n' >&2
+                return 2
+            }
+            if [[ "$mode" == status ]]; then
+                printf '%s: %s%% (%s/%s)\n' "$led" "$value" \
+                    "$(get_raw "$led" 2>/dev/null || echo '?')" \
+                    "$(get_max "$led" 2>/dev/null || echo '?')"
+            else
+                printf '%s\n' "$value"
+            fi
+            return 0
+            ;;
+        set)
+            value="${2:-}"
+            [[ "$value" =~ ^[0-9]+$ ]] || {
+                printf 'kbdbright: укажи значение 0–100\n' >&2
+                return 1
+            }
+            set_percent "$led" "$value" || {
+                printf 'kbdbright: не удалось записать яркость\n' >&2
+                return 2
+            }
+            get_percent "$led" 2>/dev/null || printf '%s\n' "$value"
+            return 0
+            ;;
+        up|down)
+            local step=10
+            [[ "${2:-}" =~ ^[0-9]+$ ]] && step="$2"
+            value="$(get_percent "$led" 2>/dev/null || echo 0)"
+            if [[ "$mode" == up ]]; then
+                value=$((value + step))
+            else
+                value=$((value - step))
+            fi
+            (( value > 100 )) && value=100
+            (( value < 0 )) && value=0
+            set_percent "$led" "$value" || return 2
+            get_percent "$led" 2>/dev/null || printf '%s\n' "$value"
+            return 0
+            ;;
+        off)
+            value="$(get_percent "$led" 2>/dev/null || echo 0)"
+            (( value > 0 )) && printf '%s\n' "$value" >"$STATE"
+            set_percent "$led" 0 || return 2
+            return 0
+            ;;
+        max|on)
+            set_percent "$led" 100 || return 2
+            return 0
+            ;;
+        toggle)
+            value="$(get_percent "$led" 2>/dev/null || echo 0)"
+            if (( value > 0 )); then
+                printf '%s\n' "$value" >"$STATE"
+                set_percent "$led" 0 || return 2
+                printf '0\n'
+            else
+                value="$(cat "$STATE" 2>/dev/null || echo 50)"
+                [[ "$value" =~ ^[0-9]+$ ]] || value=50
+                (( value < 5 )) && value=50
+                set_percent "$led" "$value" || return 2
+                printf '%s\n' "$value"
+            fi
+            return 0
+            ;;
+        *)
+            usage
+            return 1
+            ;;
+    esac
+}
+
+main "$@"

@@ -37,7 +37,7 @@
 # ============================================================================
 set -euo pipefail
 
-VERSION="3.0.0"
+VERSION="3.1.0"
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -65,6 +65,7 @@ WITH_SHUTDOWN=0
 WITH_PLYMOUTH=0
 REFRESH_SHUTDOWN=0
 NO_CHSH=0
+NO_HW=0
 NO_TUI=0
 CLEAN=0
 VERBOSE=0
@@ -99,6 +100,7 @@ usage() {
   ./install.sh --with-rgb       добавить OpenRGB и калибровку подсветки
   ./install.sh --with-shutdown  кинематографичное выключение + тихий boot
   ./install.sh --with-plymouth  чёрный Plymouth (включает --with-shutdown)
+  ./install.sh --no-hw          не трогать udev/группы/сервисы оборудования
   ./install.sh --uninstall      восстановить из последней резервной копии
 
 Подробный лог установки: $LOG_FILE
@@ -121,6 +123,7 @@ for arg in "$@"; do
         --with-shutdown)           WITH_SHUTDOWN=1 ;;
         --with-plymouth)           WITH_SHUTDOWN=1; WITH_PLYMOUTH=1 ;;
         --no-chsh)                 NO_CHSH=1 ;;
+        --no-hw)                   NO_HW=1 ;;
         --no-tui)                  NO_TUI=1; SKIP_MENU=1 ;;
         --clean)                   CLEAN=1 ;;
         --verbose|-v)              VERBOSE=1 ;;
@@ -655,6 +658,14 @@ arch_like() {
     [[ -r /etc/os-release ]] && grep -qiE '^ID=arch|^ID_LIKE=.*arch' /etc/os-release
 }
 
+# Профиль железа: ноутбук/десктоп, все GPU, панель, батарея, ASUS, PWM.
+# Скрипт только объявляет функции и не печатает ничего при source.
+if [[ -r "$REPO_DIR/scripts/hw-detect.sh" ]]; then
+    # shellcheck source=/dev/null
+    . "$REPO_DIR/scripts/hw-detect.sh"
+fi
+have_hw() { declare -F "$1" >/dev/null 2>&1; }
+
 SUDO=""
 setup_sudo() {
     if (( EUID == 0 )); then
@@ -705,14 +716,35 @@ show_summary() {
     vendor="$(gpu_vendor)"
     aur="$(aur_helper)"
     say "Система"
-    printf '  %-10s %s\n' "Дистрибутив" "$distro"
-    printf '  %-10s %s\n' "Ядро" "$kernel"
-    printf '  %-10s %s\n' "Сессия" "$session"
-    printf '  %-10s %s\n' "Оболочка" "$shell"
-    printf '  %-10s %s (%s)\n' "GPU" "$(gpu_name)" "$vendor"
-    printf '  %-10s %s\n' "AUR" "${aur:-нет (yay/paru не найден)}"
-    printf '  %-10s %s\n' "multilib" "$(multilib_enabled && echo да || echo нет)"
-    printf '  %-10s %s\n' "Репозиторий" "$REPO_DIR"
+    printf '  %-12s %s\n' "Дистрибутив" "$distro"
+    printf '  %-12s %s\n' "Ядро" "$kernel"
+    printf '  %-12s %s\n' "Сессия" "$session"
+    printf '  %-12s %s\n' "Оболочка" "$shell"
+    if have_hw hw_gpu_records; then
+        printf '  %-12s %s\n' "Форм-фактор" "$(hw_form_factor)"
+        printf '  %-12s %s\n' "Модель" "$(hw_model)"
+        printf '  %-12s %s\n' "CPU" "$(hw_cpu_vendor)"
+        printf '  %-12s ' "GPU"
+        local first=1 gpu_vendor_name gpu_driver gpu_model gpu_pci
+        while IFS='|' read -r gpu_vendor_name gpu_driver gpu_model gpu_pci; do
+            [[ -n "$gpu_vendor_name" ]] || continue
+            if (( first )); then first=0; else printf '\n  %-12s ' ""; fi
+            printf '%s [%s/%s]' "$gpu_model" "$gpu_vendor_name" "$gpu_driver"
+        done < <(hw_gpu_records 2>/dev/null)
+        (( first )) && printf '%s (%s)' "$(gpu_name)" "$vendor"
+        printf '\n'
+        printf '  %-12s %s\n' "Гибридная" "$(hw_hybrid && echo да || echo нет)"
+        printf '  %-12s %s\n' "Подсветка" "$(hw_backlight || echo нет)"
+        printf '  %-12s %s\n' "Батареи" "$(hw_batteries | tr '\n' ' ' | sed 's/ *$//' || true)"
+        if have_hw hw_is_asus && hw_is_asus; then
+            printf '  %-12s %s\n' "ASUS" "да (asusctl/supergfxctl)"
+        fi
+    else
+        printf '  %-12s %s (%s)\n' "GPU" "$(gpu_name)" "$vendor"
+    fi
+    printf '  %-12s %s\n' "AUR" "${aur:-нет (yay/paru не найден)}"
+    printf '  %-12s %s\n' "multilib" "$(multilib_enabled && echo да || echo нет)"
+    printf '  %-12s %s\n' "Репозиторий" "$REPO_DIR"
 }
 
 preflight() {
@@ -878,33 +910,126 @@ install_official() {
     fi
 }
 
+dedupe_words() {
+    # Убирает повторы, сохраняя порядок. Пустые строки игнорируются.
+    local word
+    local -A seen=()
+    for word in "$@"; do
+        [[ -n "$word" ]] || continue
+        [[ -n "${seen[$word]:-}" ]] && continue
+        seen[$word]=1
+        printf '%s\n' "$word"
+    done
+}
+
 install_vendor_packages() {
-    local vendor pkgs=()
-    vendor="$(gpu_vendor)"
-    case "$vendor" in
-        nvidia)
-            pkgs=(nvidia-open-dkms nvidia-utils)
-            if multilib_enabled; then pkgs+=(lib32-nvidia-utils); fi
-            ;;
-        amd)
-            pkgs=(mesa mesa-utils vulkan-radeon xf86-video-amdgpu)
-            if multilib_enabled; then pkgs+=(lib32-mesa lib32-vulkan-radeon); fi
-            ;;
-        intel)
-            pkgs=(mesa mesa-utils vulkan-intel intel-media-driver libva-intel-driver)
-            if multilib_enabled; then pkgs+=(lib32-mesa lib32-vulkan-intel); fi
-            ;;
-        *)
-            return 0
-            ;;
+    local cpu v vendor
+    local -a vendors=() pkgs=()
+    local -A vendor_seen=()
+
+    if have_hw hw_gpu_vendors_all; then
+        while IFS= read -r v; do
+            [[ -n "$v" ]] || continue
+            [[ -n "${vendor_seen[$v]:-}" ]] && continue
+            vendor_seen[$v]=1
+            vendors+=("$v")
+        done < <(hw_gpu_vendors_all 2>/dev/null || true)
+    else
+        vendors=("$(gpu_vendor)")
+    fi
+    (( ${#vendors[@]} )) || vendors=(unknown)
+
+    cpu="$(have_hw hw_cpu_vendor && hw_cpu_vendor || echo other)"
+    case "$cpu" in
+        amd)   pkgs+=(amd-ucode linux-firmware-amd) ;;
+        intel) pkgs+=(intel-ucode thermald linux-firmware-intel) ;;
     esac
-    say "Драйверы для $vendor"
+    pkgs+=(linux-firmware-other)
+
+    for v in "${vendors[@]}"; do
+        case "$v" in
+            amd)
+                pkgs+=(mesa mesa-utils vulkan-radeon xf86-video-amdgpu linux-firmware-amdgpu)
+                # Старые карты на драйвере radeon требуют отдельную прошивку.
+                if hw_gpu_records 2>/dev/null | grep -q '|radeon|'; then
+                    pkgs+=(linux-firmware-radeon)
+                fi
+                ;;
+            intel)
+                pkgs+=(mesa mesa-utils vulkan-intel intel-media-driver libva-intel-driver linux-firmware-intel)
+                ;;
+            nvidia)
+                pkgs+=(nvidia-utils linux-firmware-nvidia "$(hw_nvidia_package 2>/dev/null || echo nvidia-open-dkms)")
+                ;;
+        esac
+    done
+
+    # Гибридная графика: iGPU рисует рабочий стол, dGPU — по требованию.
+    if have_hw hw_hybrid && hw_hybrid; then
+        if printf '%s\n' "${vendors[@]}" | grep -qx nvidia; then
+            pkgs+=(nvidia-prime switcheroo-control)
+        fi
+    fi
+
+    # Прошивки Wi-Fi/Bluetooth по вендору адаптера.
+    if have_hw hw_network_firmware_pkgs; then
+        while IFS= read -r v; do
+            [[ -n "$v" ]] && pkgs+=("$v")
+        done < <(hw_network_firmware_pkgs 2>/dev/null || true)
+    fi
+
+    # 32-битные драйверы — только для Steam/Proton и только по вендору.
+    if multilib_enabled; then
+        for v in "${vendors[@]}"; do
+            case "$v" in
+                amd)   pkgs+=(lib32-mesa lib32-vulkan-radeon) ;;
+                intel) pkgs+=(lib32-mesa lib32-vulkan-intel) ;;
+                nvidia) pkgs+=(lib32-nvidia-utils) ;;
+            esac
+        done
+    fi
+
+    mapfile -t pkgs < <(dedupe_words "${pkgs[@]}")
+    (( ${#pkgs[@]} )) || return 0
+    say "Драйверы и прошивки: ${vendors[*]} (CPU: $cpu)"
     printf '  %s\n' "${pkgs[*]}"
     if (( DRY_RUN )); then
         printf '  [dry-run] %s pacman -S --needed --noconfirm %s\n' "$SUDO" "${pkgs[*]}"
         return 0
     fi
     $SUDO pacman -S --needed --noconfirm "${pkgs[@]}" || warn "Драйверы установились не полностью"
+}
+
+install_hw_packages() {
+    say "Пакеты оборудования"
+    install_official "$REPO_DIR/packages/rice-deps-hw.txt"
+    if have pacman && pacman -Q tlp >/dev/null 2>&1; then
+        warn "tlp установлен — power-profiles-daemon пропущен (конфликт)"
+    else
+        install_official "$REPO_DIR/packages/rice-deps-power.txt"
+    fi
+
+    local laptop=0 bluetooth=0
+    if have_hw hw_is_laptop && hw_is_laptop; then
+        laptop=1
+    elif compgen -G "/sys/class/power_supply/BAT*" >/dev/null; then
+        laptop=1
+    fi
+    if have_hw hw_has_bluetooth && hw_has_bluetooth; then
+        bluetooth=1
+    fi
+    if (( laptop || bluetooth )); then
+        install_official "$REPO_DIR/packages/rice-deps-hw-laptop.txt"
+    fi
+
+    # asusctl нужен именно ноутбукам ASUS; на десктопных платах ASUS он лишний.
+    if have_hw hw_is_asus && hw_is_asus && have_hw hw_is_laptop && hw_is_laptop; then
+        say "ASUS: $(hw_model)"
+        install_official "$REPO_DIR/packages/rice-deps-hw-asus.txt"
+        if have_hw hw_hybrid && hw_hybrid; then
+            install_aur "$REPO_DIR/packages/rice-deps-hw-asus-aur.txt"
+        fi
+    fi
 }
 
 install_yay() {
@@ -964,8 +1089,9 @@ install_aur() {
 install_packages() {
     (( DO_PACKAGES )) || { warn "Пакеты пропущены (--no-packages)"; return 0; }
     install_official "$REPO_DIR/packages/rice-deps.txt"
+    install_hw_packages
     if multilib_enabled; then
-        install_official "$REPO_DIR/packages/rice-deps-multilib.txt"
+        info "multilib включён — 32-битные драйверы добавятся по вендору GPU"
     else
         warn "multilib не включён — 32-битные драйверы пропущены"
     fi
@@ -1306,6 +1432,37 @@ generate_monitors() {
     fi
 }
 
+configure_hardware() {
+    if (( NO_HW )); then
+        info "системная адаптация пропущена (--no-hw)"
+        return 0
+    fi
+    local script="$REPO_DIR/scripts/hw-setup.sh"
+    [[ -x "$script" ]] || return 0
+    say "Адаптация под железо (udev, группы, сервисы)"
+    local user="${SUDO_USER:-$(id -un)}"
+    if (( DRY_RUN )); then
+        info "[dry-run] $SUDO bash $script --user $user"
+        return 0
+    fi
+    if (( EUID != 0 )); then
+        if [[ -z "$SUDO" ]]; then
+            warn "sudo не найден — системная адаптация пропущена"
+            return 0
+        fi
+        if ! sudo_auth; then
+            warn "нет sudo — системная адаптация пропущена (omegonel hardware --apply)"
+            return 0
+        fi
+    fi
+    if run $SUDO bash "$script" --user "$user"; then
+        ok "udev, права и сервисы оборудования настроены"
+        info "новые группы (video/input/i2c) применятся после перелогина"
+    else
+        warn "часть настроек железа не применилась — см. лог"
+    fi
+}
+
 run_theme() {
     local theme_py="$CONFIG_HOME/waybar/scripts/theme.py"
     [[ -f "$theme_py" ]] || return 0
@@ -1627,7 +1784,7 @@ do_install() {
         total=$((total + 40))
         planned_packages=1
     fi
-    total=$((total + 4 + 6 + 2 + 22 + 4 + 4 + 6 + 3 + 3 + 2 + 2))
+    total=$((total + 4 + 4 + 6 + 2 + 22 + 4 + 4 + 6 + 3 + 3 + 2 + 2))
     (( WITH_SHUTDOWN || REFRESH_SHUTDOWN )) && total=$((total + 30))
     (( WITH_RGB )) && total=$((total + 2))
 
@@ -1646,6 +1803,7 @@ do_install() {
         log_line "Установка пакетов отключена"
     fi
 
+    progress_step "Адаптация под железо" 4 configure_hardware
     progress_step "Резервная копия" 6 make_backup
     progress_step "Секреты" 2 write_secrets
     progress_step "Конфиги" 22 copy_configs
@@ -1669,7 +1827,7 @@ do_install() {
 }
 
 do_update() {
-    local total=$((3 + 5 + 8 + 2 + 35 + 5 + 6 + 12 + 6 + 10 + 3 + 5))
+    local total=$((3 + 5 + 8 + 2 + 4 + 35 + 5 + 6 + 12 + 6 + 10 + 3 + 5))
     detect_existing_shutdown
     (( WITH_SHUTDOWN || REFRESH_SHUTDOWN )) && total=$((total + 30))
     (( WITH_RGB )) && total=$((total + 2))
@@ -1677,6 +1835,7 @@ do_update() {
     progress_step "Сводка системы" 3 show_summary
     progress_step "Проверка зависимостей" 5 preflight
     progress_step "Резервная копия" 8 make_backup
+    progress_step "Адаптация под железо" 4 configure_hardware
     progress_step "Секреты" 2 write_secrets
     progress_step "Конфиги" 35 copy_configs
     progress_step "Оболочка входа" 5 set_default_shell
@@ -1765,7 +1924,7 @@ elif (( UI_TTY )); then
     banner
 fi
 
-log_line "selected: mode=$MODE packages=$DO_PACKAGES assume_yes=$ASSUME_YES dry_run=$DRY_RUN rgb=$WITH_RGB shutdown=$WITH_SHUTDOWN plymouth=$WITH_PLYMOUTH no_chsh=$NO_CHSH clean=$CLEAN verbose=$VERBOSE"
+log_line "selected: mode=$MODE packages=$DO_PACKAGES assume_yes=$ASSUME_YES dry_run=$DRY_RUN rgb=$WITH_RGB shutdown=$WITH_SHUTDOWN plymouth=$WITH_PLYMOUTH no_chsh=$NO_CHSH no_hw=$NO_HW clean=$CLEAN verbose=$VERBOSE"
 
 setup_sudo
 

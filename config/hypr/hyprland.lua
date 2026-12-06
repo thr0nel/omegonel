@@ -10,6 +10,22 @@
 
 local home = os.getenv("HOME")
 
+-- Проверка файла без shell-вызовов: конфиг должен грузиться быстро.
+local function file_exists(path)
+	local fh = io.open(path, "r")
+	if fh then
+		fh:close()
+		return true
+	end
+	return false
+end
+
+-- NVIDIA требует программный курсор (no_hardware_cursors) на Wayland.
+-- На AMD/Intel аппаратный курсор работает лучше и не «дёргается».
+local has_nvidia = file_exists("/sys/module/nvidia")
+	or file_exists("/sys/module/nvidia_drm")
+	or file_exists("/proc/driver/nvidia")
+
 local mainMod = "SUPER"
 
 local terminal = "kitty"
@@ -107,14 +123,35 @@ hl.config({
 		touchpad = {
 			natural_scroll = false,
 			tap_to_click = true,
+			-- Ноутбучные тачпады: клик двумя пальцами не должен вставлять
+			-- буфер, а прокрутка остаётся двухпальцевой.
+			disable_while_typing = true,
+			scroll_method = "two_finger",
+			middle_button_emulation = true,
 		},
 	},
 	cursor = {
-		no_hardware_cursors = true,
+		no_hardware_cursors = has_nvidia,
 		-- hyprcursor без явной темы подхватывает ЛЮБУЮ найденную тему;
 		-- оставшаяся от старого screenshot-хака тема "empty" делала курсор
 		-- полностью прозрачным. Всегда используем Xcursor-тему из XCURSOR_THEME.
 		enable_hyprcursor = false,
+	},
+})
+
+-- Жесты тачпада: три пальца влево/вправо переключают рабочие столы.
+-- На десктопе без тачпада настройки просто не используются.
+hl.config({
+	gestures = {
+		workspace_swipe = true,
+		workspace_swipe_fingers = 3,
+		workspace_swipe_distance = 300,
+		workspace_swipe_cancel_ratio = 0.35,
+		workspace_swipe_min_speed_to_force = 30,
+		workspace_swipe_direction_lock = true,
+		workspace_swipe_direction_lock_threshold = 10,
+		workspace_swipe_create_new = true,
+		workspace_swipe_forever = false,
 	},
 })
 
@@ -328,9 +365,22 @@ hl.bind("XF86AudioPlay", hl.dsp.exec_cmd("playerctl play-pause"), { locked = tru
 hl.bind("XF86AudioNext", hl.dsp.exec_cmd("playerctl next"), { locked = true })
 hl.bind("XF86AudioPrev", hl.dsp.exec_cmd("playerctl previous"), { locked = true })
 
--- Яркость монитора по DDC/CI (monbright — обёртка с повторами)
-hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd(home .. "/.local/bin/monbright up 5"), { locked = true })
-hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd(home .. "/.local/bin/monbright down 5"), { locked = true })
+-- Яркость: встроенная панель ноутбука (sysfs) или внешний монитор (DDC/CI).
+hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd(home .. "/.local/bin/monbright up 5"), { locked = true, repeating = true })
+hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd(home .. "/.local/bin/monbright down 5"), { locked = true, repeating = true })
+
+-- Подсветка клавиатуры (ASUS ROG/TUF/Zephyrus и другие ноутбуки)
+hl.bind("XF86KbdBrightnessUp", hl.dsp.exec_cmd(home .. "/.local/bin/kbdbright up 10"), { locked = true, repeating = true })
+hl.bind("XF86KbdBrightnessDown", hl.dsp.exec_cmd(home .. "/.local/bin/kbdbright down 10"), { locked = true, repeating = true })
+hl.bind("XF86KbdLightOnOff", hl.dsp.exec_cmd(home .. "/.local/bin/kbdbright toggle"), { locked = true })
+
+-- Тачпад: XF86TouchpadToggle (Fn+F10/Fn+F7 на разных ноутбуках)
+hl.bind("XF86TouchpadToggle", hl.dsp.exec_cmd(home .. "/.local/bin/touchpad-toggle"), { locked = true })
+hl.bind("XF86TouchpadOn", hl.dsp.exec_cmd(home .. "/.local/bin/touchpad-toggle on"), { locked = true })
+hl.bind("XF86TouchpadOff", hl.dsp.exec_cmd(home .. "/.local/bin/touchpad-toggle off"), { locked = true })
+
+-- Микрофон (клавиша mute на ноутбуках)
+hl.bind("XF86AudioMicMute", hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle"), { locked = true })
 
 -- ----------------------------------------------------------------------------
 -- 10. ПРАВИЛА ОКОН И СЛОЁВ

@@ -17,7 +17,11 @@
 | `Super + O` | выбрать прозрачность окна | `~/.config/hypr/scripts/opacity.sh` |
 | `Super + Tab` | заблокировать экран | `hyprlock` |
 | `Super + обратный апостроф` | меню выключения/выхода | `wlogout` (пункты «Выкл»/«Рестарт» → `omegonel-shutdown`) |
-| `XF86MonBrightnessUp/Down` | яркость монитора | `monbright up/down 5` |
+| `XF86MonBrightnessUp/Down` | яркость панели/монитора | `monbright up/down 5` |
+| `XF86KbdBrightnessUp/Down` | подсветка клавиатуры | `kbdbright up/down 10` |
+| `XF86KbdLightOnOff` | подсветка клавиатуры вкл/выкл | `kbdbright toggle` |
+| `XF86TouchpadToggle` | тачпад вкл/выкл | `touchpad-toggle` |
+| `XF86AudioMicMute` | mute микрофона | `wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle` |
 | `Super + W` | выбрать обои | `quickshell -n -c hyprquickpaper` |
 
 ## Рабочие столы
@@ -43,6 +47,19 @@
 Пока стол развёрнут, фон под ним (обои и окна текущего стола) размывается —
 за это отвечает `decoration.blur.special = true` в `hyprland.lua`. Опция
 помечена в Hyprland как «expensive»: размывается весь фон под спец. столом.
+
+## Тачпад и ноутбук
+
+* Три пальца влево/вправо переключают рабочие столы (`gestures` в
+  `hyprland.lua`).
+* `input.touchpad`: `tap_to_click`, `disable_while_typing`,
+  `scroll_method = "two_finger"`, `middle_button_emulation`.
+* `XF86TouchpadToggle` выключает/включает тачпад до конца сессии
+  (состояние в `$XDG_RUNTIME_DIR`).
+* `XF86KbdBrightnessUp/Down` и `XF86KbdLightOnOff` управляют подсветкой
+  клавиатуры; на ASUS используется `asusctl`, если sysfs недоступен.
+* Батарея в Waybar скрыта на десктопе; на ноутбуке клик открывает центр
+  управления.
 
 ## Мышь и скриншоты
 
@@ -98,6 +115,7 @@
 | Раскладка | переключить `eng/rus` | — |
 | Переключатель звука | колонка ↔ наушники | — |
 | Плеер | свернуть/развернуть название трека | СКМ/ПКМ: play-pause, колесо: next/prev |
+| Батарея (ноутбук) | центр управления | центр управления; скрыта на десктопе |
 | Громкость | — | ПКМ: mute/unmute |
 | Центр управления `󰮫` | сеть, яркость, вывод звука и питание | то же |
 

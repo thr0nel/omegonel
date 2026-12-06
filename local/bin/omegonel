@@ -8,7 +8,7 @@
 # ============================================================================
 set -uo pipefail
 
-VERSION="3.0.0"
+VERSION="3.1.0"
 
 die() { printf 'omegonel: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
@@ -60,6 +60,13 @@ omegonel — rice Thr0nel / Ωonel
   omegonel keys                Таблица кейбиндов.
   omegonel commands            Все кастомные команды.
   omegonel gpu                 Краткая информация о GPU (AMD/NVIDIA/Intel).
+  omegonel hardware [--json]   Профиль железа; --apply — udev/группы/сервисы.
+  omegonel brightness <cmd>    Яркость панели ноутбука или внешнего монитора.
+  omegonel kbd <cmd>           Подсветка клавиатуры (ASUS и другие).
+  omegonel touchpad [on|off]   Включить/выключить тачпад.
+  omegonel battery [status]    Батарея и лимит заряда (ASUS/ядро).
+  omegonel power [profile]     quiet/balanced/performance (platform_profile).
+  omegonel gpu-mode <cmd>      Переключение графики через supergfxctl (ASUS).
   omegonel restart             Перезапустить Waybar и Quickshell.
   omegonel shutdown [флаги]    Плавно выключить (--reboot, --test, --dry-run).
   omegonel quiet-boot          Тихий загрузчик: убрать текст ядра/systemd.
@@ -81,6 +88,7 @@ omegonel — rice Thr0nel / Ωonel
   --with-shutdown     плавное выключение, PWM-helper и тихий boot
   --with-plymouth     чёрный Plymouth (включает --with-shutdown)
   --no-chsh           не менять оболочку входа
+  --no-hw             не трогать udev/группы/сервисы оборудования
   --no-tui            без меню/прогресс-бара, обычный вывод
   --clean             удалять лишние файлы
   --verbose           писать команды в лог
@@ -96,6 +104,104 @@ need_repo() {
 run_install() {
     need_repo
     exec bash "$REPO/install.sh" "$@"
+}
+
+first_battery() {
+    local bat
+    for bat in /sys/class/power_supply/BAT*; do
+        [[ -e "$bat/capacity" ]] && { printf '%s\n' "$bat"; return 0; }
+    done
+    return 1
+}
+
+read_sysfs() {
+    [[ -r "$1" ]] && cat "$1" 2>/dev/null | tr -d '\n' || true
+}
+
+write_sysfs_root() {
+    local file="$1" value="$2"
+    if [[ -w "$file" ]]; then
+        printf '%s' "$value" >"$file"
+        return $?
+    fi
+    printf '%s\n' "$value" | sudo tee "$file" >/dev/null
+}
+
+cmd_battery() {
+    local bat action value end
+    bat="$(first_battery)" || die "батарея не найдена (это не ноутбук?)"
+    action="${1:-status}"
+    end="$bat/charge_control_end_threshold"
+
+    case "$action" in
+        status|"")
+            printf 'Батарея:      %s\n' "$(basename "$bat")"
+            printf 'Заряд:        %s%%\n' "$(read_sysfs "$bat/capacity")"
+            printf 'Состояние:    %s\n' "$(read_sysfs "$bat/status")"
+            if [[ -r "$end" ]]; then
+                printf 'Лимит заряда: %s%%\n' "$(read_sysfs "$end")"
+            else
+                printf 'Лимит заряда: не поддерживается ядром\n'
+            fi
+            if have powerprofilesctl; then
+                printf 'Профиль:      %s\n' "$(powerprofilesctl get 2>/dev/null || echo '?')"
+            fi
+            if [[ -r /sys/firmware/acpi/platform_profile ]]; then
+                printf 'platform:     %s (%s)\n' \
+                    "$(read_sysfs /sys/firmware/acpi/platform_profile)" \
+                    "$(read_sysfs /sys/firmware/acpi/platform_profile_choices)"
+            fi
+            ;;
+        limit)
+            value="${2:-}"
+            [[ -r "$end" ]] || die "этот ноутбук не умеет ограничивать заряд"
+            [[ "$value" == off ]] && value=100
+            [[ "$value" =~ ^[0-9]+$ ]] || die "использование: omegonel battery limit 80|off"
+            (( value < 20 || value > 100 )) && die "лимит должен быть 20–100 или off"
+            write_sysfs_root "$end" "$value" || die "не удалось записать лимит"
+            printf 'Лимит заряда: %s%%\n' "$(read_sysfs "$end")"
+            ;;
+        *)
+            die "использование: omegonel battery [status|limit 80|limit off]"
+            ;;
+    esac
+}
+
+cmd_power() {
+    local want="${1:-status}" ppd choice choices file
+    file=/sys/firmware/acpi/platform_profile
+    if [[ "$want" == status ]]; then
+        if have powerprofilesctl; then
+            printf 'power-profiles-daemon: %s\n' "$(powerprofilesctl get 2>/dev/null || echo '?')"
+        fi
+        if [[ -r "$file" ]]; then
+            printf 'platform_profile:     %s (%s)\n' \
+                "$(read_sysfs "$file")" "$(read_sysfs /sys/firmware/acpi/platform_profile_choices)"
+        fi
+        [[ -r "$file" ]] || have powerprofilesctl || die "управление профилями не найдено"
+        return 0
+    fi
+
+    case "$want" in
+        quiet|low|low-power|power-saver) choice=quiet; ppd=power-saver ;;
+        balanced|normal|auto)           choice=balanced; ppd=balanced ;;
+        performance|perf|boost)         choice=performance; ppd=performance ;;
+        *) die "профиль: quiet | balanced | performance" ;;
+    esac
+
+    choices="$(read_sysfs /sys/firmware/acpi/platform_profile_choices)"
+    if [[ -r "$file" && -n "$choices" ]]; then
+        if [[ " $choices " == *" $choice "* ]]; then
+            write_sysfs_root "$file" "$choice" || die "не удалось записать platform_profile"
+        else
+            printf 'omegonel: platform_profile не поддерживает %s (доступно: %s)\n' \
+                "$choice" "$choices" >&2
+        fi
+    fi
+    if have powerprofilesctl; then
+        powerprofilesctl set "$ppd" 2>/dev/null || true
+    fi
+    cmd_power status
 }
 
 cmd="${1:-help}"
@@ -159,6 +265,41 @@ case "$cmd" in
     gpu)
         need_repo
         exec bash "$REPO/scripts/gpu-info.sh" "$@"
+        ;;
+    hardware|hw)
+        need_repo
+        if [[ "${1:-}" == "--apply" ]]; then
+            shift
+            user="$(id -un)"
+            if (( EUID == 0 )); then
+                exec bash "$REPO/scripts/hw-setup.sh" --user "$user" "$@"
+            fi
+            have sudo || die "для --apply нужен sudo"
+            exec sudo bash "$REPO/scripts/hw-setup.sh" --user "$user" "$@"
+        fi
+        exec bash "$REPO/scripts/hw-detect.sh" "$@"
+        ;;
+    brightness|bright)
+        have monbright || die "monbright не найден (переустановите: omegonel install)"
+        exec monbright "$@"
+        ;;
+    kbd|keyboard)
+        have kbdbright || die "kbdbright не найден (переустановите: omegonel install)"
+        exec kbdbright "$@"
+        ;;
+    touchpad|touch)
+        have touchpad-toggle || die "touchpad-toggle не найден (переустановите: omegonel install)"
+        exec touchpad-toggle "$@"
+        ;;
+    battery|bat)
+        cmd_battery "$@"
+        ;;
+    power|profile)
+        cmd_power "$@"
+        ;;
+    gpu-mode|gfx|switch)
+        have supergfxctl || die "supergfxctl не установлен (ASUS/гибридная графика: ./install.sh --yes)"
+        exec supergfxctl "$@"
         ;;
     restart)
         if have waybar; then

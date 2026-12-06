@@ -2,13 +2,20 @@
 
 ## Куда ставится эта сборка
 
-Сборка обновлена под **новое железо с AMD GPU**:
+Сборка универсальная — **десктоп или ноутбук**, AMD/Intel/NVIDIA/гибрид,
+включая **ASUS ROG/TUF/Zephyrus**:
 
 * Arch Linux;
-* AMD CPU + `amd-ucode`;
-* AMD Radeon (`amdgpu`, Mesa/RADV);
-* мониторы определяются автоматически (`omegonel monitors`);
+* CPU и microcode (`amd-ucode`/`intel-ucode`) — по вендору;
+* GPU и прошивки — по всем найденным картам;
+* мониторы определяются автоматически (`omegonel monitors`), на ноутбуке
+  `scale = auto`;
+* батарея, яркость, подсветка клавиатуры, тачпад — автоматически;
+* ASUS — `asusctl`, `rog-control-center`, `supergfxctl`;
 * подсветка OpenRGB — опционально (`--with-rgb`).
+
+Профиль: `omegonel hardware`. Системная адаптация: `omegonel hardware --apply`.
+Подробности: `docs/HARDWARE.md`.
 
 Установщик не применяет `fstab.txt`, `grub-default.txt` и
 `kernel-cmdline.txt`: это справочные срезы старой машины.

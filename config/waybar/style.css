@@ -220,6 +220,7 @@ window#waybar {
 /* Module spacing + единый размер шрифта у всех элементов */
 #pulseaudio,
 #custom-mpris,
+#custom-battery,
 #custom-control,
 #custom-audio_toggle {
     font-size: 12px;
@@ -229,6 +230,7 @@ window#waybar {
 
 /* Общая форма таблеток справа — как у индикаторов слева */
 #custom-mpris,
+#custom-battery,
 #pulseaudio,
 #custom-control {
     border-radius: 99px;
@@ -258,6 +260,31 @@ window#waybar {
     background-color: transparent;
     padding: 0;
     margin: 0;
+}
+
+/* Батарея: обычный заряд — как кнопка питания, зарядка — акцент,
+   низкий заряд — красный. На десктопе модуль скрыт (class=empty). */
+#custom-battery {
+    background-color: @power_bg;
+    color: @power_fg;
+}
+
+#custom-battery.charging,
+#custom-battery.full {
+    background-color: @workspaces_active_bg;
+    color: @workspaces_active_fg;
+}
+
+#custom-battery.low {
+    background-color: @temperature_critical_fg;
+    color: @power_fg;
+}
+
+#custom-battery.empty {
+    background-color: transparent;
+    padding: 0;
+    margin: 0;
+    min-height: 0;
 }
 
 /* Громкость — вторая акцентная таблетка */
@@ -358,6 +385,7 @@ tooltip label {
    иначе центральная плашка «дёргается» по ширине при наведении. */
 #pulseaudio,
 #custom-mpris,
+#custom-battery,
 #custom-audio_toggle,
 #custom-control {
     transition: opacity 0.15s ease;
@@ -365,6 +393,7 @@ tooltip label {
 
 #pulseaudio:hover,
 #custom-mpris:hover,
+#custom-battery:hover,
 #custom-audio_toggle:hover,
 #custom-control:hover {
     opacity: 0.7;

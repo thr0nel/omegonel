@@ -4,8 +4,10 @@
 
 * **Arch Linux** (или производный с pacman). На других дистрибутивах
   установщик скопирует конфиги, но пакеты ставить не будет.
-* **AMD GPU** рекомендуется: сборка проверена на `amdgpu` + Mesa/RADV.
-  NVIDIA и Intel тоже поддерживаются — установщик сам подберёт драйверы.
+* Любая графика: AMD (`amdgpu`), Intel (`i915`/`xe`), NVIDIA или гибрид
+  iGPU + dGPU. Установщик сам подберёт драйверы и прошивки.
+* Десктоп или ноутбук, включая ASUS ROG/TUF/Zephyrus: батарея, яркость,
+  подсветка клавиатуры, тачпад, `asusctl`/`supergfxctl`.
 * Пользователь с `sudo`.
 * `git`, `rsync`, `base-devel`.
 * Для AUR-пакетов — `yay`/`paru` (установщик может поставить `yay` сам).
@@ -44,16 +46,19 @@ cd ~/storage/omegonel
    `~/.config-backups/omegonel-YYYYMMDD-HHMMSS/`;
 6. создаёт `~/.config/omegonel/secrets.env` (chmod 600), сохраняя старые
    значения;
-7. копирует конфиги, `.zshrc`, `starship.toml`, `fastfetch`, все кастомные
+7. адаптирует систему под железо: udev и группы `video`/`input`/`i2c`,
+   `i2c-dev`, `nvidia_drm.modeset=1`, microcode в initramfs, сервисы
+   питания/Bluetooth/ASUS (`--no-hw` пропускает шаг);
+8. копирует конфиги, `.zshrc`, `starship.toml`, `fastfetch`, все кастомные
    команды в `~/.local/bin`;
-8. назначает `zsh` оболочкой входа (`chsh`), если не выбран `--no-chsh`;
-9. ставит обои `AS03.png` и настраивает папку выбора обоев;
-10. генерирует `~/.config/hypr/monitors.lua` из текущей сессии (или
-    универсальный вариант для чистой машины);
-11. при `--with-shutdown` ставит root-helper PWM, sudoers, systemd-юнит
+9. назначает `zsh` оболочкой входа (`chsh`), если не выбран `--no-chsh`;
+10. ставит обои `AS03.png` и настраивает папку выбора обоев;
+11. генерирует `~/.config/hypr/monitors.lua` из текущей сессии (или
+    универсальный вариант для чистой машины; на ноутбуке `scale = auto`);
+12. при `--with-shutdown` ставит root-helper PWM, sudoers, systemd-юнит
     восстановления вентиляторов и настраивает тихую командную строку ядра;
-12. при `--with-rgb` включает user-сервис OpenRGB SDK;
-13. пересобирает тему, делает `hyprctl reload` и предлагает перезагрузку.
+13. при `--with-rgb` включает user-сервис OpenRGB SDK;
+14. пересобирает тему, делает `hyprctl reload` и предлагает перезагрузку.
 
 Если оболочку менять не нужно, запустите установщик с `--no-chsh` или
 выключите пункт в настройках меню.
@@ -99,6 +104,7 @@ Enter — выбрать; можно также ввести номер пунк
 | `--with-shutdown` | плавное выключение: оверлей, PWM-helper, тихий boot |
 | `--with-plymouth` | чёрная тема Plymouth (включает `--with-shutdown`) |
 | `--no-chsh` | не менять оболочку входа (zsh не станет основной) |
+| `--no-hw` | не трогать udev, группы и сервисы оборудования |
 | `--clean` | удалять файлы, которых больше нет в репозитории |
 | `--no-tui` | без меню и прогресс-бара, обычный поток вывода |
 | `--verbose` | писать выполненные команды в лог |
@@ -119,35 +125,51 @@ Enter — выбрать; можно также ввести номер пунк
 ./install.sh --with-plymouth --yes     # ещё и чёрный экран загрузки
 ```
 
-## 4. AMD GPU
+После установки профиль железа и новые команды:
 
-Установщик определяет вендора и ставит:
+```bash
+omegonel hardware
+omegonel doctor
+omegonel power status
+omegonel battery status
+```
 
-* `mesa` (включает VA-API), `mesa-utils`, `vulkan-radeon`,
-  `xf86-video-amdgpu`;
+Ноутбуки ASUS: `asusctl`, `rog-control-center` и `supergfxctl` ставятся
+автоматически; подробности — [`HARDWARE.md`](HARDWARE.md).
+
+## 4. GPU, CPU и прошивки
+
+Установщик находит **все** видеокарты и ставит:
+
+* AMD → `mesa`, `mesa-utils`, `vulkan-radeon`, `xf86-video-amdgpu`,
+  `linux-firmware-amdgpu`;
+* Intel → `mesa`, `vulkan-intel`, `intel-media-driver`, `linux-firmware-intel`;
+* NVIDIA → `nvidia-utils` + `nvidia-open-dkms` (Turing+) или `nvidia-dkms`;
+* microcode и Wi-Fi прошивки — по CPU и адаптеру;
 * `lib32-*`-версии, если включён `[multilib]`;
-* `linux-firmware-amdgpu`, `amd-ucode` — для AMD CPU/GPU.
+* гибрид → `nvidia-prime`, `switcheroo-control`.
 
-Мониторинг загрузки и температуры идёт напрямую через `sysfs` (`amdgpu`),
-без отдельных мониторов.
+Мониторинг загрузки и температуры идёт через `sysfs`/`nvidia-smi`, без
+отдельных тяжёлых мониторов.
 
 Проверка после входа:
 
 ```bash
+omegonel hardware
 omegonel gpu
 gpu-link
 glxinfo -B | grep -E 'OpenGL renderer|OpenGL version'
 vulkaninfo --summary | grep -E 'GPU|driverName'
 ```
 
-Ожидаемо: `AMD Radeon ... (radeonsi, ...)` и `RADV`.
-
-Если GPU не определился, проверьте:
+Если GPU не определился:
 
 ```bash
 lspci -nnk | grep -A3 -E 'VGA|3D'
 ls /sys/class/drm/card*/device/driver
 ```
+
+Ноутбуки и ASUS: [`HARDWARE.md`](HARDWARE.md).
 
 ## 5. Мониторы
 

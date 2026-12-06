@@ -4,9 +4,10 @@
 тема «под обои», восстановление окон после перезагрузки, кастомные команды и
 установщик в стиле caelestia/end-4.
 
-Сборка обновлена и подготовлена для **нового железа с AMD GPU**
-(`amdgpu` + Mesa/RADV), но установщик сам определяет AMD/NVIDIA/Intel и
-подбирает драйверы.
+Сборка универсальная: работает на **десктопе и ноутбуке**, с **AMD, Intel,
+NVIDIA и гибридной графикой**, включая **ASUS ROG / TUF / Zephyrus**.
+Установщик сам определяет CPU, все GPU, панель, батарею, Wi-Fi и
+подбирает драйверы, прошивки и сервисы.
 
 ![Пример настройки райса](Rice.png)
 
@@ -31,8 +32,11 @@ cd ~/storage/omegonel
 * выводит ASCII-логотип из `thronel/new.txt` и интерактивное меню режимов;
 * показывает один общий прогресс-бар, а подробный вывод пишет в
   `/tmp/omegonel_install_<пользователь>.log` — терминал остаётся чистым;
-* сам определяет GPU (AMD/NVIDIA/Intel) и ставит официальные пакеты,
-  драйверы и AUR-пакеты;
+* сам определяет CPU, все GPU (AMD/Intel/NVIDIA), ноутбук/десктоп,
+  Wi-Fi/Bluetooth и ASUS, ставит официальные пакеты, драйверы и AUR;
+* адаптирует систему под железо: udev/группы для яркости и подсветки,
+  `i2c-dev`, `nvidia_drm.modeset=1`, microcode в initramfs, сервисы
+  питания/Bluetooth/ASUS;
 * ставит `zsh`, `starship` и `fastfetch` и делает zsh оболочкой входа —
   промт и приветствие работают сразу, без ручной настройки;
 * делает резервную копию старых конфигов в `~/.config-backups/omegonel-ДАТА/`;
@@ -62,6 +66,7 @@ cd ~/storage/omegonel
 ./install.sh --with-rgb      # OpenRGB + калибровка подсветки
 ./install.sh --with-shutdown # плавное выключение + тихий boot
 ./install.sh --with-plymouth # чёрный экран загрузки (Plymouth)
+./install.sh --no-hw         # не трогать udev/группы/сервисы оборудования
 ./install.sh --no-chsh       # не делать zsh оболочкой входа
 ./install.sh --uninstall     # восстановить из резервной копии
 ```
@@ -77,45 +82,67 @@ cd ~/storage/omegonel
 | **Hyprland** | Lua-конфиг, мониторы, правила окон, анимации, автозапуск |
 | **Waybar** | «таблетки» по 28 px: нагрузка CPU/GPU, часы, раскладка, уведомления, рабочие столы, плеер, громкость и круглая кнопка центра управления `󰮫` |
 | **Quickshell** | Единый `desktop`: уведомления и история, OSD громкости, календарь, центр управления (сеть, яркость, вывод звука, питание), таблетки нагрузки/раскладки + выбор обоев (картинки и видео) |
-| **Яркость** | `monbright` — DDC/CI через `i2ctransfer`, ползунок в Waybar и клавиши `XF86MonBrightness*` |
+| **Яркость** | `monbright` — панель ноутбука через sysfs и внешние мониторы по DDC/CI; ползунок в Waybar и клавиши `XF86MonBrightness*` |
+| **Ноутбук** | батарея в Waybar, `power-profiles-daemon`, подсветка клавиатуры, тачпад, жесты, `XF86*`-клавиши |
+| **ASUS** | `asusctl`/`rog-control-center`, `supergfxctl`, `asusd`, лимит заряда, профили, Aura |
 | **Тема** | Единый `theme.jsonc` → Waybar, foot, kitty, starship, cava, fastfetch, dunst, Neovim, подсветка железа |
 | **Сессия** | `hypr-session`: watcher, снимок окон и фоновых процессов, вопрос при входе и восстановление после ребута |
 | **Выключение** | `omegonel-shutdown`: плавное затемнение экрана, гашение RGB и PWM-кулеров, тихий boot (`--with-shutdown`) |
 | **Терминалы** | kitty и foot |
-| **GPU** | AMD amdgpu (по умолчанию), NVIDIA/Intel — автоопределение; мониторинг, PCIe-линк, watcher ошибок |
+| **GPU** | все карты сразу, гибридная графика, NVIDIA open/dkms по поколению; мониторинг, PCIe-линк, watcher ошибок |
 | **Прочее** | rofi, dunst, wlogout, cava, yazi, neovim (LazyVim), zsh + starship |
 
 ---
 
-## AMD GPU
+## GPU, ноутбуки и ASUS
 
-Сборка рассчитана на `amdgpu` + Mesa/RADV и ставит:
+Установщик определяет **все** видеокарты, а не только первую:
 
-* `mesa` (включает VA-API), `mesa-utils`, `vulkan-radeon`,
-  `xf86-video-amdgpu`;
-* `lib32-mesa`, `lib32-vulkan-radeon` — если
-  включён `[multilib]` (Steam/Proton);
-* `linux-firmware-amdgpu`, `amd-ucode`.
+* AMD → `mesa`, `vulkan-radeon`, `xf86-video-amdgpu`, `linux-firmware-amdgpu`;
+* Intel → `mesa`, `vulkan-intel`, `intel-media-driver`;
+* NVIDIA → `nvidia-utils` + `nvidia-open-dkms` (Turing+) или `nvidia-dkms`
+  (старые карты);
+* гибрид iGPU + NVIDIA → драйверы обеих карт, `nvidia-prime`,
+  `switcheroo-control`.
 
-Загрузка и температура GPU читаются напрямую из `sysfs` (`amdgpu`), без
-отдельных тяжёлых мониторов.
+CPU и Wi-Fi прошивки тоже по вендору: `amd-ucode`/`intel-ucode`,
+`linux-firmware-intel`/`-realtek`/`-atheros`/`-broadcom`/`-mediatek`.
+Метапакет `linux-firmware` со всеми вендорами не ставится.
 
-Проверка:
+Ноутбуки получают батарею в Waybar, `power-profiles-daemon`, подсветку
+клавиатуры, тачпад, жесты, `iio-sensor-proxy` и `bluez`.
+
+На ASUS дополнительно ставятся `asusctl`, `rog-control-center`,
+`supergfxctl` (AUR), включаются `asusd`/`supergfxd`:
+
+```bash
+omegonel hardware            # профиль железа
+omegonel hardware --apply    # udev/группы/сервисы (нужен sudo)
+omegonel power performance   # quiet | balanced | performance
+omegonel battery limit 80    # лимит заряда (если поддерживается)
+omegonel gpu-mode status     # Integrated/Hybrid/AsusMuxDgpu
+omegonel kbd up              # подсветка клавиатуры
+```
+
+Яркость работает и на панели ноутбука, и на внешнем мониторе:
+
+```bash
+monbright list
+monbright external set 70
+monbright internal set 80
+```
+
+Проверка GPU и мониторов:
 
 ```bash
 omegonel gpu
 gpu-link
 glxinfo -B | grep -E 'OpenGL renderer|OpenGL version'
 vulkaninfo --summary | grep -E 'GPU|driverName'
-```
-
-Ожидаемо: `AMD Radeon ... (radeonsi, ...)` и драйвер `RADV`.
-
-Мониторы на новом железе пересобираются одной командой:
-
-```bash
 omegonel monitors
 ```
+
+Подробно: [`docs/HARDWARE.md`](docs/HARDWARE.md).
 
 ---
 
@@ -174,6 +201,13 @@ omegonel session status         # состояние восстановлени�
 omegonel theme on|off|toggle    # тема под обои / статичная
 omegonel accents toggle         # один/два акцента
 omegonel gpu                    # информация о GPU
+omegonel hardware [--apply]     # профиль железа / системная адаптация
+omegonel brightness <cmd>       # яркость панели/внешнего монитора
+omegonel kbd <cmd>              # подсветка клавиатуры
+omegonel touchpad [on|off]      # тачпад
+omegonel battery [status|limit] # батарея и лимит заряда
+omegonel power [profile]        # quiet/balanced/performance
+omegonel gpu-mode <cmd>         # supergfxctl на ASUS
 omegonel restart                # перезапустить Waybar/Quickshell
 omegonel shutdown [--reboot]    # плавное выключение/перезагрузка
 omegonel quiet-boot             # тихий загрузчик (без текста ядра/systemd)
@@ -216,6 +250,9 @@ omegonel path | edit            # репозиторий
 | `Shift + Print` | скриншот активного монитора |
 | `Alt + Print` | скриншот активного окна |
 | `XF86Audio*` | громкость, mute, play/next/prev |
+| `XF86KbdBrightnessUp/Down` | подсветка клавиатуры (ноутбуки) |
+| `XF86TouchpadToggle` | включить/выключить тачпад |
+| `XF86AudioMicMute` | mute микрофона |
 
 Полная таблица: [`docs/KEYBINDS.md`](docs/KEYBINDS.md).
 
@@ -232,7 +269,7 @@ omegonel path | edit            # репозиторий
 * Конфиг: `config/waybar/config.jsonc`
 * Стили: `config/waybar/style.css`
 * Цвета: `config/waybar/theme.jsonc` → генерируется `theme.css`
-* GPU: `config/waybar/scripts/gpu-common.sh` (AMD sysfs, NVIDIA `nvidia-smi`)
+* GPU: `config/waybar/scripts/gpu-common.sh` (AMD/Intel sysfs, NVIDIA `nvidia-smi`, гибрид)
 * Эталон размеров: [`config/waybar/PILL_HEIGHTS.md`](config/waybar/PILL_HEIGHTS.md)
 
 Подробно: [`docs/WAYBAR.md`](docs/WAYBAR.md).
@@ -308,33 +345,33 @@ omegonel/
 ├── config/                 # копия ~/.config (только нужные каталоги)
 ├── home/.zshrc             # zsh без секретов
 ├── local/bin/              # ВСЕ кастомные команды
-├── packages/               # пакеты: основные, multilib, AUR
-├── system/                 # железо, ядро, fstab, systemd, версии
-├── docs/                   # INSTALL, KEYBINDS, COMMANDS, SYSTEM, ...
-└── scripts/                # backup / diff / doctor / gen-monitors / gpu-info
+├── packages/               # пакеты: основные, железо, ноутбук, ASUS, AUR
+├── system/                 # железо, ядро, fstab, systemd, udev, версии
+├── docs/                   # INSTALL, HARDWARE, KEYBINDS, COMMANDS, ...
+└── scripts/                # backup/diff/doctor/gen-monitors/gpu-info/
+                            # hw-detect (профиль) / hw-setup (udev, сервисы)
 ```
 
 ---
 
 ## Система
 
-Rice снят на старом железе:
+Rice снят на старом железе (Arch Linux, Ryzen 5 4500, RTX 3060, 1080p), но
+все машинно-зависимые вещи вынесены и определяются заново:
 
-* Arch Linux, AMD Ryzen 5 4500
-* NVIDIA GeForce RTX 3060 (`nvidia-open-dkms`)
-* монитор 1920×1080
-
-Новая сборка подготовлена для **другого железа с AMD GPU**. Все
-машинно-зависимые вещи вынесены:
-
+* `scripts/hw-detect.sh` — профиль: форм-фактор, CPU, все GPU, панель,
+  батарея, подсветка клавиатуры, Wi-Fi, ASUS;
 * `hypr/monitors.lua` генерируется установщиком/`omegonel monitors`;
-* драйверы выбираются по вендору GPU;
+  на ноутбуке универсальный вариант использует `scale = auto`;
+* драйверы, прошивки и microcode выбираются по вендору;
+* `scripts/hw-setup.sh` настраивает udev, группы, `i2c-dev`,
+  `nvidia_drm.modeset`, microcode в initramfs и сервисы оборудования;
 * `OpenRGB` и калибровка подсветки — по флагу `--with-rgb` или в настройках меню;
 * `system/fstab.txt`, `grub-default.txt`, `kernel-cmdline.txt` — справочные
   срезы старой машины, установщик их не применяет.
 
-Подробности: [`docs/SYSTEM.md`](docs/SYSTEM.md),
-[`system/system-info.md`](system/system-info.md).
+Подробности: [`docs/HARDWARE.md`](docs/HARDWARE.md),
+[`docs/SYSTEM.md`](docs/SYSTEM.md), [`system/system-info.md`](system/system-info.md).
 
 ---
 
@@ -348,6 +385,10 @@ Rice снят на старом железе:
 * `omegonel backup` вырезает API-ключи и секрет прокси; перед коммитом
   дополнительно проверяет репозиторий на утечки.
 * `gpu-watch` снимает отчёт при ошибках `amdgpu`/NVIDIA в журнале ядра.
+* Батарея в Waybar появляется только на ноутбуке; на десктопе таблетка
+  скрыта через `class=empty`.
+* `omegonel hardware --apply` идемпотентен: его можно повторять после смены
+  железа, обновления ядра или установки ASUS-ноутбука.
 
 ---
 

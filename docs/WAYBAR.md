@@ -30,6 +30,7 @@ Waybar — главный бар rice. Он собран из независим
 │   ├── audio_action.sh     # переключение устройства вывода
 │   ├── mpris.sh            # плеер с «дыханием» иконки
 │   ├── mpris_toggle.sh     # compact ↔ full
+│   ├── battery.sh          # батарея ноутбука (на десктопе скрыта)
 │   ├── workspace_apps.py   # иконки приложений на номерах столов
 │   ├── theme.py            # генератор тем
 │   ├── theme_wallpaper_toggle.sh
@@ -48,6 +49,7 @@ Waybar — главный бар rice. Он собран из независим
 | center | `ext/workspaces` | номера столов; на занятых — иконки приложений | ЛКМ: перейти |
 | center | `custom/audio_toggle` | иконка колонки/наушников | ЛКМ: переключить sink |
 | right | `custom/mpris` | автор (compact) или трек (full), пульсация иконки | ЛКМ: compact/full; СКМ/ПКМ: play-pause; колесо: next/prev |
+| right | `custom/battery` | заряд, зарядка, время до разряда; на десктопе скрыт | ЛКМ: центр управления |
 | right | `pulseaudio` | громкость | ПКМ: mute |
 | right | `custom/control` | круглая кнопка `󰮫` | ЛКМ/ПКМ: центр управления (сеть, яркость, вывод звука, питание) |
 
@@ -77,7 +79,8 @@ qs ipc -c desktop call control toggle
   действия через `network_action.sh`), пароль защищённой сети вводится
   прямо в карточке;
 * яркость — ползунок 0–100 %, чтение и запись через `monbright get` и
-  `monbright set <значение>` (DDC/CI);
+  `monbright set <значение>`; на ноутбуке это панель (sysfs), на десктопе —
+  внешний монитор (DDC/CI);
 * вывод звука — выпадающий список sink'ов (`audio_devices.py`), выбор
   переключает default sink и переносит играющие потоки (`audio_action.sh`);
 * питание — блокировка, выход, перезагрузка и выключение.
@@ -149,6 +152,6 @@ journalctl --user -b | grep -i waybar
 | нет иконок на столах | `workspace_apps.py` не запущен (автозапуск в `hyprland.lua`) или нет Papirus |
 | пустые уведомления | не запущен `qs -d -c desktop` |
 | в центре управления пусто в разделе сети | не установлен `networkmanager`/`nmcli` или не запущен NetworkManager |
-| ползунок яркости не двигает монитор | нет `i2c-tools`/прав на `/dev/i2c-*` или монитор не отвечает по DDC/CI (проверьте `monbright get`) |
+| ползунок яркости не двигает монитор | на ноутбуке нет прав на `/sys/class/backlight` (группа `video`), на десктопе — нет `i2c-tools`/прав на `/dev/i2c-*`; проверьте `monbright list` и `monbright get` |
 | в списке вывода звука пусто | не установлен `pactl` (pipewire-pulse) или нет активных sink'ов |
 | раскладка «замерла» после ребута | обновлённый `lang.py` сам подхватывает новую main-клавиатуру; перезапустите Waybar |

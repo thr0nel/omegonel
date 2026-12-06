@@ -1,120 +1,297 @@
 #!/usr/bin/env python3
-"""monbright — управление яркостью монитора по DDC/CI.
+"""monbright — универсальная яркость: панель ноутбука и внешние мониторы.
 
-Монитор Samsung C27F390 (и вся серия CF390) отвечает по DDC/CI
-нестабильно: часть пакетов приходит битой. ddcutil в таких случаях
-часто падает с "DDC communication failed". Здесь мы сами шлём
-DDC/CI-пакеты через i2ctransfer, проверяем контрольную сумму ответа
-и повторяем запрос, пока не получим корректный кадр. Обычно это
-занимает 10–100 мс.
+Умеет два бэкенда:
+
+  * встроенная панель (eDP/LVDS) — sysfs /sys/class/backlight/*;
+    если запись недоступна пользователю, пробует brightnessctl и logind;
+  * внешний монитор — DDC/CI через i2ctransfer (как раньше). Шина ищется
+    по EDID, а не по жёстко заданному номеру, поэтому работает на NVIDIA,
+    AMD, Intel и на разных мониторах.
 
 Использование:
-    monbright              показать текущую яркость
-    monbright get          показать только число (0–100)
-    monbright set 80       установить абсолютное значение
-    monbright up [5]       увеличить на 5 (по умолчанию)
-    monbright down [5]     уменьшить на 5 (по умолчанию)
+    monbright                 показать яркость (авто: панель → внешний)
+    monbright get             только число 0–100
+    monbright set 80          абсолютное значение 0–100
+    monbright up [5]          увеличить (по умолчанию 5)
+    monbright down [5]        уменьшить
+    monbright list            показать панели и найденные DDC/CI-шины
+    monbright internal ...    только встроенная панель
+    monbright external ...    только внешний монитор
+    monbright auto ...        авто-выбор (по умолчанию)
+
+Переменные:
+    MONBRIGHT_BACKEND=internal|external|auto
+    MONBRIGHT_DEVICE=amdgpu_bl0     конкретная панель sysfs
+    MONBRIGHT_BUS=1                 конкретная шина i2c для DDC/CI
 """
 
 import fcntl
+import glob
 import os
+import re
+import shutil
 import subprocess
 import sys
 import time
 
 FEATURE_BRIGHTNESS = 0x10
 I2C_ADDR = "0x37"
-DEFAULT_BUS = None  # определяется автоматически
-MAX_TRIES = 250
+MAX_TRIES = 120
 DELAY = 0.02
 VALUE_MIN, VALUE_MAX = 0, 100
 
+# Порядок предпочтения панелей: сначала настоящий драйвер панели,
+# потом ACPI-обёртка. Screenpad/подсветку клавиатуры пропускаем.
+BACKLIGHT_PRIORITY = (
+    "amdgpu_bl", "intel_backlight", "nvidia_", "radeon_bl",
+    "asus_", "dell_", "gmux_backlight", "smc", "acpi_video",
+)
+SKIP_BACKLIGHT = ("screenpad", "keyboard", "kbd")
 
-def _run_i2c(bus, args):
+
+# ---------------------------------------------------------------------------
+#  Общие помощники
+# ---------------------------------------------------------------------------
+def _runtime_dir():
+    path = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+    try:
+        os.makedirs(path, mode=0o700, exist_ok=True)
+    except OSError:
+        path = "/tmp"
+    return path
+
+
+def _read_int(path):
+    try:
+        with open(path) as fh:
+            return int(fh.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def _write_sysfs(path, value):
+    try:
+        with open(path, "w") as fh:
+            fh.write(str(value))
+        return True
+    except OSError:
+        return False
+
+
+def _lock():
+    """Не даём параллельным вызовам (автоповтор клавиши) мешать друг другу."""
+    path = os.path.join(_runtime_dir(), f"monbright-{os.getuid()}.lock")
+    fh = open(path, "w")
+    fcntl.flock(fh, fcntl.LOCK_EX)
+    return fh
+
+
+# ---------------------------------------------------------------------------
+#  Встроенная панель
+# ---------------------------------------------------------------------------
+def list_backlights():
+    devices = []
+    for path in glob.glob("/sys/class/backlight/*"):
+        if not os.path.isdir(path):
+            continue
+        name = os.path.basename(path)
+        if any(skip in name.lower() for skip in SKIP_BACKLIGHT):
+            continue
+        devices.append(name)
+    return devices
+
+
+def pick_backlight(explicit=None):
+    env = explicit or os.environ.get("MONBRIGHT_DEVICE")
+    if env:
+        return env
+    devices = list_backlights()
+    for prefix in BACKLIGHT_PRIORITY:
+        for name in devices:
+            if name.startswith(prefix):
+                return name
+    return devices[0] if devices else None
+
+
+def internal_get(device):
+    base = f"/sys/class/backlight/{device}"
+    maximum = _read_int(f"{base}/max_brightness")
+    current = _read_int(f"{base}/actual_brightness")
+    if current is None:
+        current = _read_int(f"{base}/brightness")
+    if current is None or not maximum or maximum <= 0:
+        return None
+    return round(current * VALUE_MAX / maximum), VALUE_MAX
+
+
+def _brightnessctl_set(device, raw):
+    if not shutil.which("brightnessctl"):
+        return False
+    try:
+        proc = subprocess.run(
+            ["brightnessctl", "-d", device, "-q", "set", str(raw)],
+            capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return proc.returncode == 0
+
+
+def _logind_set(device, raw):
+    """logind умеет менять яркость от имени активной сессии без sudo."""
+    if not shutil.which("busctl"):
+        return False
+    try:
+        proc = subprocess.run(
+            [
+                "busctl", "call", "org.freedesktop.login1",
+                "/org/freedesktop/login1/session/auto",
+                "org.freedesktop.login1.Session", "SetBrightness",
+                "ssu", "backlight", device, str(raw),
+            ],
+            capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return proc.returncode == 0
+
+
+def internal_set(device, value):
+    base = f"/sys/class/backlight/{device}"
+    maximum = _read_int(f"{base}/max_brightness")
+    if not maximum or maximum <= 0:
+        return False
+    raw = round(max(0, min(VALUE_MAX, value)) * maximum / VALUE_MAX)
+    if _write_sysfs(f"{base}/brightness", raw):
+        return True
+    if _brightnessctl_set(device, raw):
+        return True
+    return _logind_set(device, raw)
+
+
+# ---------------------------------------------------------------------------
+#  DDC/CI для внешних мониторов
+# ---------------------------------------------------------------------------
+def _run_i2c(bus, args, timeout=3):
     """Выполнить одну i2ctransfer-операцию. Вернуть список байт или None."""
     try:
-        p = subprocess.run(
+        proc = subprocess.run(
             ["i2ctransfer", "-y", str(bus)] + args,
-            capture_output=True,
-            text=True,
-            timeout=5,
+            capture_output=True, text=True, timeout=timeout,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
-    if p.returncode != 0:
+    if proc.returncode != 0:
         return None
     try:
-        return [int(x, 16) for x in p.stdout.split()]
+        return [int(x, 16) for x in proc.stdout.split()]
     except ValueError:
         return None
-
-
-def _read(*args, bus):
-    return _run_i2c(bus, list(args))
 
 
 def _request(opcode, data):
     packet = [0x51, opcode, len(data)] + list(data)
     checksum = 0x6E
-    for b in packet:
-        checksum ^= b
+    for byte in packet:
+        checksum ^= byte
     packet.append(checksum)
-    return [f"w{len(packet)}@0x37"] + [hex(b) for b in packet]
+    return [f"w{len(packet)}@0x37"] + [hex(byte) for byte in packet]
 
 
 def _valid_getvcp(reply):
-    """Проверить 11-байтовый ответ Get VCP.
-
-    Формат: 6e 88 <len> <result> <vcp> <type> <max_hi> <max_lo>
-            <cur_hi> <cur_lo> <checksum>
-    В контрольную сумму входит неявный адрес хоста 0x50.
-    """
+    """Проверить 11-байтовый ответ Get VCP."""
     if not reply or len(reply) < 11:
         return False
-    b = reply[:11]
+    block = reply[:11]
     checksum = 0x50
-    for v in b[:10]:
-        checksum ^= v
-    return b[0] == 0x6E and b[1] == 0x88 and checksum == b[10]
+    for value in block[:10]:
+        checksum ^= value
+    return block[0] == 0x6E and block[1] == 0x88 and checksum == block[10]
 
 
 def _edid_header(bus):
-    data = _read("w1@0x50", "0x00", "r8@0x50", bus=bus)
+    data = _run_i2c(bus, ["w1@0x50", "0x00", "r8@0x50"], timeout=1)
     return data is not None and data[:8] == [0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00]
 
 
-def find_bus():
-    """Найти I2C-шину монитора (адаптеры NVIDIA), не полагаясь на номер."""
+def _bus_number(path):
+    match = re.search(r"i2c-(\d+)$", path)
+    return int(match.group(1)) if match else None
+
+
+def _i2c_candidates():
+    """Шины i2c: сначала подключённые DDC, затем NVIDIA/AMD, затем SMBus."""
+    preferred = []
+    for link in glob.glob("/sys/class/drm/card*-*/ddc"):
+        number = _bus_number(os.path.realpath(link))
+        if number is not None and number not in preferred:
+            preferred.append(number)
+
+    scored = []
+    for path in glob.glob("/dev/i2c-*"):
+        number = _bus_number(path)
+        if number is None:
+            continue
+        name_path = f"/sys/bus/i2c/devices/i2c-{number}/name"
+        try:
+            with open(name_path) as fh:
+                name = fh.read().strip()
+        except OSError:
+            name = ""
+        low = name.lower()
+        if number in preferred:
+            score = 0
+        elif any(word in low for word in ("nvidia", "amdgpu", "radeon", "ddc", "display")):
+            score = 1
+        elif "smbus" in low or "sbs" in low:
+            score = 3
+        else:
+            score = 2
+        scored.append((score, number))
+    scored.sort()
+    return [number for _, number in scored]
+
+
+def _cached_bus():
+    path = os.path.join(_runtime_dir(), "monbright-ddc-bus")
+    try:
+        with open(path) as fh:
+            value = fh.read().strip()
+        return int(value) if value.isdigit() else None
+    except (OSError, ValueError):
+        return None
+
+
+def _cache_bus(bus):
+    try:
+        with open(os.path.join(_runtime_dir(), "monbright-ddc-bus"), "w") as fh:
+            fh.write(str(bus))
+    except OSError:
+        pass
+
+
+def find_ddc_bus():
     forced = os.environ.get("MONBRIGHT_BUS")
     if forced:
-        return int(forced)
-
-    nvidia_buses = []
-    for n in range(10):
-        name_path = f"/sys/bus/i2c/devices/i2c-{n}/name"
         try:
-            with open(name_path) as f:
-                name = f.read().strip()
-        except OSError:
-            continue
-        if "NVIDIA" in name and os.path.exists(f"/dev/i2c-{n}"):
-            nvidia_buses.append(n)
+            return int(forced)
+        except ValueError:
+            return None
 
-    # Сначала ищем Samsung (EDID производителя 4c 2d), потом любой монитор.
-    for n in nvidia_buses:
-        data = _read("w1@0x50", "0x00", "r10@0x50", bus=n)
-        if data and data[:8] == [0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00]:
-            if data[8] == 0x4C and data[9] == 0x2D:
-                return n
-    for n in nvidia_buses:
-        if _edid_header(n):
-            return n
+    cached = _cached_bus()
+    if cached is not None and _edid_header(cached):
+        return cached
 
-    return int(os.environ.get("MONBRIGHT_BUS", "1"))
+    for bus in _i2c_candidates():
+        if _edid_header(bus):
+            _cache_bus(bus)
+            return bus
+    return None
 
 
-def get_brightness(bus):
-    """Прочитать (current, max) или None."""
+def get_brightness_ddc(bus):
+    """Прочитать (current, max) по DDC/CI или None."""
     request = _request(0x82, [FEATURE_BRIGHTNESS])
     for _ in range(MAX_TRIES):
         if _run_i2c(bus, request) is None:
@@ -122,33 +299,100 @@ def get_brightness(bus):
         time.sleep(DELAY)
         reply = _run_i2c(bus, ["r11@0x37"])
         if _valid_getvcp(reply):
-            b = reply[:11]
-            current = (b[8] << 8) | b[9]
-            maximum = (b[6] << 8) | b[7] or VALUE_MAX
+            block = reply[:11]
+            current = (block[8] << 8) | block[9]
+            maximum = ((block[6] << 8) | block[7]) or VALUE_MAX
             return current, maximum
     return None
 
 
-def set_brightness(bus, value):
-    """Записать яркость и проверить результат. True при успехе."""
+def set_brightness_ddc(bus, value):
     packet = _request(0x84, [FEATURE_BRIGHTNESS, (value >> 8) & 0xFF, value & 0xFF])
     for _ in range(MAX_TRIES):
         if _run_i2c(bus, packet) is None:
             continue
         time.sleep(DELAY)
-        _run_i2c(bus, ["r11@0x37"])  # забрать ответ Set VCP, если он есть
-        result = get_brightness(bus)
+        _run_i2c(bus, ["r11@0x37"])
+        result = get_brightness_ddc(bus)
         if result is not None and result[0] == value:
             return True
     return False
 
 
-def _lock():
-    """Не даём параллельным вызовам (например, автоповтору клавиши) мешать друг другу."""
-    path = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), f"monbright-{os.getuid()}.lock")
-    fh = open(path, "w")
-    fcntl.flock(fh, fcntl.LOCK_EX)
-    return fh
+def external_get(bus=None):
+    bus = bus if bus is not None else find_ddc_bus()
+    if bus is None:
+        return None
+    return get_brightness_ddc(bus)
+
+
+def external_set(value, bus=None):
+    bus = bus if bus is not None else find_ddc_bus()
+    if bus is None:
+        return False
+    return set_brightness_ddc(bus, value)
+
+
+def list_external_buses():
+    result = []
+    for bus in _i2c_candidates():
+        if _edid_header(bus):
+            result.append(bus)
+    return result
+
+
+# ---------------------------------------------------------------------------
+#  Выбор бэкенда
+# ---------------------------------------------------------------------------
+def choose_backend():
+    forced = os.environ.get("MONBRIGHT_BACKEND", "auto").lower()
+    if forced in ("internal", "panel", "backlight"):
+        return "internal"
+    if forced in ("external", "ddc"):
+        return "external"
+    if pick_backlight() is not None:
+        return "internal"
+    return "external"
+
+
+def resolve_modes(argv):
+    """Вернуть (backend, device, bus, mode, args)."""
+    backend = choose_backend()
+    device = None
+    bus = None
+    rest = list(argv)
+
+    while rest:
+        arg = rest[0]
+        if arg in ("-i", "--internal", "internal", "panel", "backlight"):
+            backend = "internal"
+            rest.pop(0)
+        elif arg in ("-e", "--external", "external", "ddc"):
+            backend = "external"
+            rest.pop(0)
+        elif arg in ("auto",):
+            backend = choose_backend()
+            rest.pop(0)
+        elif arg in ("-d", "--device"):
+            if len(rest) < 2:
+                raise SystemExit("monbright: --device требует имя панели")
+            device = rest[1]
+            backend = "internal"
+            rest = rest[2:]
+        elif arg in ("-b", "--bus"):
+            if len(rest) < 2:
+                raise SystemExit("monbright: --bus требует номер")
+            try:
+                bus = int(rest[1])
+            except ValueError:
+                raise SystemExit("monbright: --bus должен быть числом")
+            backend = "external"
+            rest = rest[2:]
+        else:
+            break
+
+    mode = rest[0].lower() if rest else "get"
+    return backend, device, bus, mode, rest
 
 
 def _usage():
@@ -156,21 +400,68 @@ def _usage():
     return 0
 
 
+def _print_devices():
+    print("Панели (sysfs):")
+    panels = list_backlights()
+    if not panels:
+        print("  — нет")
+    for name in panels:
+        base = f"/sys/class/backlight/{name}"
+        current = _read_int(f"{base}/actual_brightness")
+        if current is None:
+            current = _read_int(f"{base}/brightness")
+        maximum = _read_int(f"{base}/max_brightness")
+        pct = round(current * 100 / maximum) if current is not None and maximum else "?"
+        print(f"  {name}: {current}/{maximum} (~{pct}%)")
+    print("Внешние мониторы (DDC/CI):")
+    buses = list_external_buses()
+    if not buses:
+        print("  — не найдены")
+    for number in buses:
+        print(f"  i2c-{number} (/dev/i2c-{number})")
+
+
 def main(argv):
     args = argv[1:]
     if args and args[0] in ("-h", "--help", "help"):
         return _usage()
 
-    mode = "get"
-    if args:
-        mode = args[0].lower()
+    backend, device, bus, mode, rest = resolve_modes(args)
+
+    if mode in ("list", "devices"):
+        _print_devices()
+        return 0
 
     lock = _lock()  # держим до конца процесса
-    bus = find_bus()
-    result = get_brightness(bus)
+
+    # Выбираем источник и читаем текущее значение.
+    result = None
+    source = None
+    if backend == "internal":
+        device = pick_backlight(device)
+        if device is not None:
+            result = internal_get(device)
+            source = "internal"
+    else:
+        result = external_get(bus)
+        source = "external"
+
+    # Мягкий фолбэк: панель без прав/без sysfs → внешний монитор.
+    if result is None and os.environ.get("MONBRIGHT_BACKEND", "auto").lower() == "auto":
+        fallback = "external" if source == "internal" else "internal"
+        if fallback == "internal":
+            device = pick_backlight()
+            if device is not None:
+                result = internal_get(device)
+                source = "internal"
+        else:
+            result = external_get(bus)
+            source = "external"
+
     if result is None:
-        print("monbright: монитор не ответил по DDC/CI", file=sys.stderr)
+        print("monbright: не найден ни один источник яркости", file=sys.stderr)
         return 2
+
     current, maximum = result
     maximum = min(maximum, VALUE_MAX)
 
@@ -179,19 +470,19 @@ def main(argv):
         return 0
 
     if mode == "set":
-        if len(args) < 2:
+        if len(rest) < 2:
             print("monbright: укажи значение 0–100", file=sys.stderr)
             return 1
         try:
-            value = int(args[1])
+            value = int(rest[1])
         except ValueError:
             print("monbright: значение должно быть числом 0–100", file=sys.stderr)
             return 1
     elif mode in ("up", "down"):
         step = 5
-        if len(args) > 1:
+        if len(rest) > 1:
             try:
-                step = abs(int(args[1]))
+                step = abs(int(rest[1]))
             except ValueError:
                 print("monbright: шаг должен быть числом", file=sys.stderr)
                 return 1
@@ -204,10 +495,22 @@ def main(argv):
     if value == current:
         print(current)
         return 0
-    if set_brightness(bus, value):
+
+    if source == "internal":
+        ok = internal_set(device, value)
+    else:
+        ok = external_set(value, bus)
+
+    if ok:
         print(value)
         return 0
-    print("monbright: не удалось записать яркость (монитор не подтвердил)", file=sys.stderr)
+
+    hint = ""
+    if source == "external":
+        hint = " (проверьте i2c-dev, группу i2c и MONBRIGHT_BUS)"
+    else:
+        hint = " (нужна группа video или brightnessctl)"
+    print(f"monbright: не удалось записать яркость{hint}", file=sys.stderr)
     return 2
 
 

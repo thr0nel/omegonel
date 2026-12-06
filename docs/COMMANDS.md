@@ -4,8 +4,8 @@
 `~/.local/bin`. Часть служебных скриптов живёт внутри конфигов и вызывается
 Hyprland/Waybar/Quickshell автоматически.
 
-> Сборка ориентирована на **AMD GPU (amdgpu + Mesa/RADV)**, но команды
-> `gpu-*` определяют вендора и работают также с NVIDIA и Intel.
+> Сборка универсальная: десктоп/ноутбук, AMD/Intel/NVIDIA/гибрид, ASUS.
+> `omegonel hardware` показывает профиль, `omegonel doctor` — проблемы.
 
 ## Главная команда
 
@@ -22,6 +22,14 @@ omegonel accents ...       # один/два акцента
 omegonel keys              # кейбинды
 omegonel commands          # этот файл
 omegonel gpu               # информация о GPU
+omegonel hardware [--json] # профиль железа
+omegonel hardware --apply  # udev/группы/сервисы/microcode (sudo)
+omegonel brightness <cmd>  # яркость панели/внешнего монитора
+omegonel kbd <cmd>         # подсветка клавиатуры
+omegonel touchpad [on|off] # тачпад
+omegonel battery [status]  # батарея и лимит заряда
+omegonel power [profile]   # quiet/balanced/performance
+omegonel gpu-mode <cmd>    # supergfxctl на ASUS
 omegonel restart           # перезапустить Waybar/Quickshell
 omegonel shutdown [флаги]  # плавное выключение (--reboot, --test, --dry-run)
 omegonel quiet-boot        # тихий загрузчик: убрать текст ядра/systemd
@@ -42,12 +50,22 @@ omegonel path | edit       # репозиторий
 | `devicetheming calibrate` | калибровка white point для своего железа |
 | `screenshot [area\|screen\|full\|window]` | скриншоты без курсора → буфер и `~/Pictures/Screenshots` (`Print`, `Shift+Print`, `Alt+Print`) |
 | `cliphist-rofi` | история буфера с превью картинок (`Super+V`) |
-| `monbright get\|set N\|up\|down` | яркость монитора по DDC/CI (`set 80` — абсолютное значение) |
+| `monbright get\|set N\|up\|down` | яркость панели ноутбука (sysfs) или внешнего монитора (DDC/CI) |
+| `monbright list` | показать панели и найденные DDC/CI-шины |
+| `monbright internal\|external ...` | выбрать источник яркости явно |
+| `kbdbright get\|set N\|up\|down\|toggle\|off\|max` | подсветка клавиатуры (ASUS и другие) |
+| `touchpad-toggle [on\|off\|status]` | включить/выключить тачпад в Hyprland |
 
-## Питание
+## Питание и железо
 
 | Команда | Что делает |
 |---|---|
+| `omegonel hardware` | форм-фактор, CPU, все GPU, панель, батарея, ASUS, PWM |
+| `omegonel hardware --apply` | udev, группы, i2c-dev, nvidia modeset, microcode, сервисы |
+| `omegonel power [quiet\|balanced\|performance]` | `platform_profile` и `power-profiles-daemon` |
+| `omegonel battery status` | заряд, состояние, лимит, профиль |
+| `omegonel battery limit 80` | ограничить заряд (ASUS/ядро); `off` — снять |
+| `omegonel gpu-mode status` | `supergfxctl`: Integrated/Hybrid/AsusMuxDgpu (ASUS) |
 | `omegonel-shutdown` | плавно гасит экран/RGB/кулеры и выключает |
 | `omegonel-shutdown --reboot` | то же, но перезагрузка |
 | `omegonel-shutdown --test` | анимация без выключения (проверка) |
@@ -99,7 +117,8 @@ omegonel path | edit       # репозиторий
 * `config/quickshell/hyprquickpaper/` — `cache.sh`, `commands.sh`,
   `restore.sh`;
 * `scripts/` — обслуживание репозитория: `backup.sh`, `diff.sh`, `doctor.sh`,
-  `collect-system.sh`, `gen-monitors.sh`, `gpu-info.sh`.
+  `collect-system.sh`, `gen-monitors.sh`, `gpu-info.sh`, `hw-detect.sh`,
+  `hw-setup.sh`.
 
 ## Переменные окружения
 
@@ -109,5 +128,9 @@ omegonel path | edit       # репозиторий
 | `LAPTOP_HOST`, `LAPTOP_USER`, `LAPTOP_KEY` | команда `laptop` |
 | `GPU_WATCH_DIR` | каталог отчётов `gpu-watch` (по умолчанию `~/gpu-hangs`) |
 | `DEVICETHEMING_CONFIG_DIR` | каталог калибровки подсветки |
+| `MONBRIGHT_BACKEND` | `internal`, `external` или `auto` |
+| `MONBRIGHT_DEVICE` | конкретная панель `/sys/class/backlight/*` |
+| `MONBRIGHT_BUS` | конкретная шина i2c для DDC/CI |
+| `KBD_BACKLIGHT_DEVICE` | конкретное LED-устройство подсветки клавиатуры |
 | `SWAPFILE`, `SIZE` | путь/размер swap в `setup-swap` |
 | `ARCH_ISO`, `ARCH_DEV` | ISO и устройство для `write-arch-usb` / `verify-arch-usb` |

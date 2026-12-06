@@ -6,6 +6,14 @@
 #  Подключать: . "$(dirname "$0")/gpu-common.sh"
 # ============================================================================
 
+# Число из произвольной строки nvidia-smi/nvtop (иногда с дробью).
+_gpu_num() {
+    awk -v v="$1" 'BEGIN {
+        if (v == "") exit 1
+        printf "%d\n", v
+    }' 2>/dev/null
+}
+
 # Первая дискретная/интегрированная видеокарта в sysfs.
 gpu_card_dir() {
     local card
@@ -65,21 +73,31 @@ gpu_busy() {
     fi
     if command -v nvidia-smi >/dev/null 2>&1; then
         val="$(timeout 2 nvidia-smi --query-gpu=utilization.gpu \
-            --format=csv,noheader,nounits 2>/dev/null | head -n1 | tr -cd '0-9')"
+            --format=csv,noheader,nounits 2>/dev/null | head -n1 | tr -d ' ')"
         if [[ -n "$val" ]]; then
-            printf '%s\n' "$val"
+            _gpu_num "$val"
             return 0
         fi
     fi
     if command -v nvtop >/dev/null 2>&1; then
         val="$(timeout 2 nvtop -s 2>/dev/null \
-            | jq -r '.[0].gpu_util // empty' 2>/dev/null | tr -cd '0-9')"
+            | jq -r '.[0].gpu_util // empty' 2>/dev/null)"
         if [[ -n "$val" ]]; then
-            printf '%s\n' "$val"
+            _gpu_num "$val"
             return 0
         fi
     fi
     return 1
+}
+
+# Привести значение hwmon к градусам: AMD/Intel отдают миллиградусы
+# (62000), NVIDIA — уже градусы, иногда с дробью (62.31).
+_gpu_temp_to_c() {
+    awk -v t="$1" 'BEGIN {
+        if (t == "") exit 1
+        if (t > 1000) t = t / 1000
+        printf "%d\n", t
+    }' 2>/dev/null
 }
 
 # Температура GPU в градусах Цельсия.
@@ -90,17 +108,17 @@ gpu_temp() {
         for hw in "$card"/hwmon/hwmon*; do
             [[ -r "$hw/temp1_input" ]] || continue
             t="$(cat "$hw/temp1_input" 2>/dev/null || true)"
-            if [[ "$t" =~ ^[0-9]+$ ]]; then
-                printf '%s\n' "$((t / 1000))"
+            if [[ "$t" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+                _gpu_temp_to_c "$t"
                 return 0
             fi
         done
     fi
     if command -v nvidia-smi >/dev/null 2>&1; then
         val="$(timeout 2 nvidia-smi --query-gpu=temperature.gpu \
-            --format=csv,noheader,nounits 2>/dev/null | head -n1 | tr -cd '0-9')"
+            --format=csv,noheader,nounits 2>/dev/null | head -n1 | tr -d ' ')"
         if [[ -n "$val" ]]; then
-            printf '%s\n' "$val"
+            _gpu_temp_to_c "$val"
             return 0
         fi
     fi
@@ -120,9 +138,11 @@ gpu_mem() {
         fi
     fi
     if command -v nvidia-smi >/dev/null 2>&1; then
-        used="$(timeout 2 nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | head -n1 | tr -cd '0-9')"
-        total="$(timeout 2 nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -n1 | tr -cd '0-9')"
+        used="$(timeout 2 nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | head -n1 | tr -d ' ')"
+        total="$(timeout 2 nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -n1 | tr -d ' ')"
         if [[ -n "$used" && -n "$total" ]]; then
+            used="$(_gpu_num "$used")"
+            total="$(_gpu_num "$total")"
             printf '%s %s\n' "$used" "$total"
             return 0
         fi

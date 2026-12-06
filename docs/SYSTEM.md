@@ -6,25 +6,29 @@
 
 ## Целевое железо
 
-Сборка обновлена под **новую машину с AMD GPU**:
+Сборка универсальная: **десктоп или ноутбук**, **AMD / Intel / NVIDIA /
+гибрид**, включая **ASUS ROG / TUF / Zephyrus**.
 
-| Компонент | Ожидание |
+| Компонент | Как выбирается |
 |---|---|
-| CPU | AMD (поддерживается `amd-ucode`) |
-| GPU | AMD Radeon (`amdgpu`) |
-| Драйвер | `mesa` (включает VA-API), `vulkan-radeon` (RADV) |
-| 32-бит | `lib32-mesa`, `lib32-vulkan-radeon` — если включён `multilib` |
-| Прошивка | `linux-firmware`, `linux-firmware-amdgpu` |
-| Мониторы | генерируются в `~/.config/hypr/monitors.lua` |
+| CPU | `vendor_id` → `amd-ucode` или `intel-ucode` (+ `thermald`) |
+| GPU | все карты из sysfs/lspci; AMD, Intel, NVIDIA или несколько |
+| NVIDIA | `nvidia-open-dkms` для Turing+ (`PCI ID >= 1e00`), иначе `nvidia-dkms` |
+| Гибрид | драйверы обеих карт, `nvidia-prime`, `switcheroo-control` |
+| Прошивки | `linux-firmware-other` + вендорные `-amdgpu/-nvidia/-intel/...` |
+| Ноутбук | батарея, `brightnessctl`, `power-profiles-daemon`, `bluez`, `iio-sensor-proxy` |
+| ASUS | `asusctl`, `rog-control-center`, `supergfxctl` (AUR), `asusd`/`supergfxd` |
+| Мониторы | генерируются в `~/.config/hypr/monitors.lua`; на ноутбуке `scale=auto` |
 | Подсветка | опционально `--with-rgb` (OpenRGB) |
 | Выключение | опционально `--with-shutdown` (оверлей, PWM, тихий boot) |
 
-Установщик определяет вендора сам:
-`gpu-common.sh` читает `DRIVER=` из sysfs (`amdgpu`, `nvidia`, `i915`, `xe`).
+Установщик определяет вендоров сам: `hw-detect.sh` читает `DRIVER=` из
+sysfs (`amdgpu`, `radeon`, `nvidia`, `nouveau`, `i915`, `xe`).
 
-### Проверка AMD
+### Проверка
 
 ```bash
+omegonel hardware
 lspci -nnk | grep -A3 -E 'VGA|3D'
 ls /sys/class/drm/card*/device/driver
 omegonel gpu
@@ -36,9 +40,12 @@ vulkaninfo --summary | grep -E 'GPU|driverName'
 Ожидаемо:
 
 ```text
-OpenGL renderer string: AMD Radeon ... (radeonsi, ..., LLVM ...)
-GPU id ... (AMD Radeon ...): driverName = radv
+AMD:   OpenGL renderer ... (radeonsi, ..., LLVM ...), driverName = radv
+Intel: OpenGL renderer ... (Mesa Intel ...), driverName = intel
+NVIDIA: OpenGL renderer ... NVIDIA ..., nvidia-smi показывает карту
 ```
+
+Подробно про ноутбуки и ASUS: [`HARDWARE.md`](HARDWARE.md).
 
 ## Старая машина (источник rice)
 
@@ -60,9 +67,11 @@ GPU id ... (AMD Radeon ...): driverName = radv
 
 * По умолчанию в репозитории лежит универсальный вариант:
   `output = ""`, `mode = "preferred"`, `position = "auto"`.
+* На ноутбуке установщик пишет `scale = "auto"` (Hyprland считает по PPI),
+  на десктопе — `scale = 1`.
 * После первого входа выполните `omegonel monitors` — файл пересоберётся из
   `hyprctl monitors -j` с реальными именами (`DP-1`, `HDMI-A-1`, …), режимами,
-  позициями и scale.
+  позициями, поворотом и scale.
 * Старые `HDMI-A-1`/`DP-1` из прошлой машины в конфиг больше не зашиты.
 
 ## Ядро и загрузчик
@@ -109,7 +118,11 @@ systemctl --user status pipewire wireplumber
 * `omegonel-fan-restore.service` — с `--with-shutdown`, выставляет
   `pwm*_enable=2` при каждой загрузке;
 * `systemctl --user status omegonel-openrgb` — с `--with-rgb`, держит
-  OpenRGB SDK-сервер готовым для плавного гашения подсветки.
+  OpenRGB SDK-сервер готовым для плавного гашения подсветки;
+* сервисы оборудования (включает `omegonel hardware --apply`):
+  `power-profiles-daemon` (если нет `tlp`), `bluetooth`, `thermald` (Intel),
+  `fstrim.timer`, `fwupd-refresh.timer`, `switcheroo-control` (гибрид),
+  `asusd`/`supergfxd` (ASUS).
 
 ## Вход в систему
 
@@ -122,8 +135,11 @@ systemctl --user status pipewire wireplumber
 ## Ввод
 
 * Клавиатура: `us,ru`, переключение `Alt+Shift` (`grp:alt_shift_toggle`).
-* Тачпад: `natural_scroll = false`, `tap_to_click = true`.
+* Тачпад: `natural_scroll = false`, `tap_to_click = true`,
+  `disable_while_typing = true`, прокрутка двумя пальцами.
+* Жесты: три пальца влево/вправо — рабочие столы.
 * Мышь: `sensitivity = 0.5`.
+* Ноутбук: `XF86KbdBrightness*`, `XF86TouchpadToggle`, `XF86AudioMicMute`.
 * Курсор: `Inscryption-Cursor`, если установлен; иначе `Adwaita`
   (проверяется в `hyprland.lua`). `cursor:enable_hyprcursor = false`:
   hyprcursor без явной темы может подхватить любую найденную тему, включая
@@ -148,8 +164,9 @@ systemctl --user status pipewire wireplumber
 ## RGB и подсветка
 
 * `OpenRGB` — опционально (`--with-rgb`).
-* `i2c-tools` ставится всегда: он нужен `monbright` для яркости монитора
-  по DDC/CI (`i2ctransfer`).
+* `i2c-tools` ставится всегда: он нужен `monbright` для яркости внешних
+  мониторов по DDC/CI (`i2ctransfer`). Яркость встроенной панели ноутбука
+  идёт через sysfs и работает без i2c.
 * `devicetheming` синхронизирует цвет LED с акцентом темы.
 * Калибровка из старой машины (`config/devicetheming/calibration.json`)
   **не копируется по умолчанию**: она привязана к конкретной плате/кулеру.
@@ -162,7 +179,9 @@ systemctl --user status pipewire wireplumber
 
 ## Пакеты
 
-* `packages/rice-deps.txt` — только зависимости самого rice (AMD + Wayland);
+* `packages/rice-deps.txt` — сам rice и общие зависимости (Wayland);
+* `packages/rice-deps-hw*.txt` — железо, ноутбуки и ASUS (по детекту);
+* `packages/rice-deps-power.txt` — `power-profiles-daemon`, если нет `tlp`;
 * `packages/rice-deps-multilib.txt` — 32-битные драйверы;
 * `packages/rice-deps-aur.txt` — AUR-пакеты, которые использует rice.
 

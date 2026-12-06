@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# ============================================================================
+#  touchpad-toggle — включить/выключить тачпад в Hyprland
+# ============================================================================
+#  Клавиша XF86TouchpadToggle на ноутбуках. Состояние хранится на время
+#  сессии, поэтому повторное нажатие возвращает тачпад.
+#
+#      touchpad-toggle          переключить
+#      touchpad-toggle off      выключить
+#      touchpad-toggle on       включить
+#      touchpad-toggle status   показать состояние
+# ============================================================================
+set -uo pipefail
+
+STATE="${XDG_RUNTIME_DIR:-/tmp}/omegonel-touchpad-off"
+have() { command -v "$1" >/dev/null 2>&1; }
+
+notify() {
+    have notify-send && notify-send -a omegonel -t 1500 "$1" >/dev/null 2>&1 || true
+}
+
+die() {
+    printf 'touchpad-toggle: %s\n' "$*" >&2
+    notify "$*"
+    exit 1
+}
+
+have hyprctl || die "hyprctl не найден (нужен Hyprland)"
+have jq || die "jq не найден"
+
+# Тачпады Hyprland показывает среди mice. Отдельный .touch — это сенсорный
+# экран; его трогать нельзя, иначе на трансформере отключится весь ввод.
+mapfile -t touchpads < <(
+    hyprctl devices -j 2>/dev/null | jq -r '
+        [.mice[]? | select(.name | test("touchpad|trackpad|synaptics|elan|goodix|alps|pixart|i2c-hid"; "i")) | .name]
+        | unique[]' 2>/dev/null
+)
+if (( ${#touchpads[@]} == 0 )); then
+    die "тачпад не найден"
+fi
+
+set_state() {
+    local value="$1" name
+    for name in "${touchpads[@]}"; do
+        hyprctl keyword "device[$name]:enabled" "$value" >/dev/null 2>&1 || \
+            printf 'touchpad-toggle: не удалось применить %s к %s\n' "$value" "$name" >&2
+    done
+}
+
+case "${1:-toggle}" in
+    off|disable|0)
+        set_state 0
+        : >"$STATE"
+        notify "Тачпад выключен"
+        ;;
+    on|enable|1)
+        set_state 1
+        rm -f "$STATE"
+        notify "Тачпад включён"
+        ;;
+    status)
+        if [[ -e "$STATE" ]]; then
+            printf 'off\n'
+        else
+            printf 'on\n'
+        fi
+        ;;
+    toggle|"")
+        if [[ -e "$STATE" ]]; then
+            set_state 1
+            rm -f "$STATE"
+            notify "Тачпад включён"
+        else
+            set_state 0
+            : >"$STATE"
+            notify "Тачпад выключен"
+        fi
+        ;;
+    -h|--help)
+        sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+        ;;
+    *)
+        die "неизвестная команда: $1"
+        ;;
+esac
