@@ -2,36 +2,39 @@
 # ============================================================================
 #  Ω omegonel — установщик rice для Arch Linux + Hyprland (Wayland)
 # ============================================================================
-#  Сделано в духе caelestia/end-4: красивый TUI (gum), проверка окружения,
-#  резервные копии, выбор режима, автоматическая подготовка AMD GPU.
+#  Интерфейс: ASCII-логотип из thronel/new.txt, интерактивное меню режимов
+#  и один общий прогресс-бар. Подробный вывод установки пишется в
+#  /tmp/omegonel_install_<пользователь>.log, чтобы терминал оставался чистым.
 #
 #  Быстрый старт:
 #      git clone https://github.com/mrdemonok486-max/omegonel.git
 #      cd omegonel
 #      ./install.sh
 #
-#  Режимы:
-#      ./install.sh                  интерактивно: пакеты + конфиги
-#      ./install.sh --no-packages    только конфиги
-#      ./install.sh --update         git pull уже сделан: обновить конфиги
-#      ./install.sh --dry-run        показать план
-#      ./install.sh --uninstall      вернуть конфиги из последней резервной копии
-#      ./install.sh --backup         сохранить живые конфиги в репозиторий
+#  Меню (запуск без аргументов):
+#      Полная установка — Yes for all
+#      Полная установка — с подтверждениями
+#      Только конфиги / Обновить конфиги
+#      Dry-run / Восстановление / Бэкап / Диагностика / Настройки
 #
-#  Флаги:
+#  Флаги (нужны для автоматизации; без флагов открывается меню):
 #      -y, --yes          без вопросов
-#      -n, --dry-run      ничего не менять
-#      --config-only      синоним --no-packages
-#      --with-rgb         OpenRGB + калибровка подсветки (для своего железа)
-#      --no-chsh          не менять оболочку входа (zsh не станет основной)
-#      --no-tui           без gum, обычный вывод
+#      -n, --dry-run      ничего не менять, показать план
+#      --no-packages      только конфиги
+#      --update           обновить конфиги (без пакетов)
+#      --uninstall        восстановить из последней резервной копии
+#      --backup           сохранить живые конфиги в репозиторий
+#      --doctor           диагностика
+#      --with-rgb         OpenRGB + калибровка подсветки
+#      --no-chsh          не менять оболочку входа
+#      --no-tui           без меню/прогресс-бара, обычный вывод
 #      --clean            удалять файлы, которых больше нет в репозитории
-#      --force            синоним --yes (без вопросов)
-#      --verbose          подробный вывод команд
+#      --verbose          писать выполненные команды в лог
+#      -h, --help         справка
 # ============================================================================
 set -euo pipefail
 
-VERSION="2.0.0"
+VERSION="3.0.0"
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -46,6 +49,9 @@ SECRETS_FILE="$SECRETS_DIR/secrets.env"
 WALLPAPER_DIR="$DATA_HOME/omegonel/wallpapers"
 WALLPAPER_STATE="${XDG_CACHE_HOME:-$HOME/.cache}/quickshell/hyprquickpaper/last_wallpaper"
 WALLPAPER_SRC="$REPO_DIR/assets/wallpapers/AS03.png"
+# Уникальное имя на пользователя: общий /tmp-файл ломался, если его уже
+# создал другой пользователь (Permission denied при открытии на запись).
+LOG_FILE="${OMEGONEL_LOG:-/tmp/omegonel_install_${USER:-$(id -un)}.log}"
 
 MODE=install
 DO_PACKAGES=1
@@ -57,47 +63,90 @@ NO_TUI=0
 CLEAN=0
 VERBOSE=0
 INTERACTIVE=0
+TTY=0
+UI_TTY=0
+SKIP_MENU=0
+
+SUDO=""
+SUDO_KEEPALIVE_PID=""
+# Состояние авторизации sudo, чтобы не спрашивать пароль повторно:
+# 0 — ещё не проверяли, 1 — успех, 1 в *_FAILED — окончательная неудача,
+# SUDO_NO_RIGHTS — у пользователя нет прав sudo в системе.
+SUDO_AUTH_OK=0
+SUDO_AUTH_FAILED=0
+SUDO_NO_RIGHTS=0
+MENU_STTY=""
+
+# ---------------------------------------------------------------------------
+#  Справка
+# ---------------------------------------------------------------------------
+usage() {
+    cat <<EOF
+Ω omegonel $VERSION — установщик rice для Arch Linux + Hyprland
+
+Использование:
+  ./install.sh                  интерактивное меню под логотипом
+  ./install.sh --yes            полная установка без вопросов
+  ./install.sh --no-packages    только конфиги
+  ./install.sh --update         обновить конфиги без пакетов
+  ./install.sh --dry-run        показать план, ничего не менять
+  ./install.sh --with-rgb       добавить OpenRGB и калибровку подсветки
+  ./install.sh --uninstall      восстановить из последней резервной копии
+
+Подробный лог установки: $LOG_FILE
+EOF
+}
 
 # ---------------------------------------------------------------------------
 #  Аргументы
 # ---------------------------------------------------------------------------
 for arg in "$@"; do
     case "$arg" in
-        -y|--yes)          ASSUME_YES=1 ;;
-        -n|--dry-run)      DRY_RUN=1 ;;
-        --no-packages|--config-only) DO_PACKAGES=0 ;;
-        --update)          MODE=update; DO_PACKAGES=0 ;;
-        --uninstall|--remove) MODE=uninstall ;;
-        --backup)          MODE=backup ;;
-        --doctor)          MODE=doctor ;;
-        --with-rgb)        WITH_RGB=1 ;;
-        --no-chsh)         NO_CHSH=1 ;;
-        --no-tui)          NO_TUI=1 ;;
-        --clean)           CLEAN=1 ;;
-        --force)           ASSUME_YES=1 ;;
-        --verbose|-v)      VERBOSE=1 ;;
-        -h|--help)
-            sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
-            exit 0
-            ;;
+        -y|--yes|--force)          ASSUME_YES=1; SKIP_MENU=1 ;;
+        -n|--dry-run)              DRY_RUN=1; SKIP_MENU=1 ;;
+        --no-packages|--config-only) DO_PACKAGES=0; SKIP_MENU=1 ;;
+        --update)                  MODE=update; DO_PACKAGES=0; SKIP_MENU=1 ;;
+        --uninstall|--remove)      MODE=uninstall; SKIP_MENU=1 ;;
+        --backup)                  MODE=backup; SKIP_MENU=1 ;;
+        --doctor)                  MODE=doctor; SKIP_MENU=1 ;;
+        --with-rgb)                WITH_RGB=1 ;;
+        --no-chsh)                 NO_CHSH=1 ;;
+        --no-tui)                  NO_TUI=1; SKIP_MENU=1 ;;
+        --clean)                   CLEAN=1 ;;
+        --verbose|-v)              VERBOSE=1 ;;
+        -h|--help)                 usage; exit 0 ;;
         *)
-            printf 'install.sh: неизвестный аргумент: %s\n' "$arg" >&2
+            printf 'install.sh: неизвестный аргумент: %s\n\n' "$arg" >&2
+            usage >&2
             exit 2
             ;;
     esac
 done
 
 # ---------------------------------------------------------------------------
-#  TUI
+#  Терминал и лог
 # ---------------------------------------------------------------------------
-if [[ -t 0 && -t 1 && $NO_TUI -eq 0 ]]; then
-    INTERACTIVE=1
+if [[ -t 0 && -t 1 ]]; then
+    TTY=1
 fi
-if (( ASSUME_YES )); then
-    INTERACTIVE=0
+INTERACTIVE=$TTY
+if (( TTY && ! NO_TUI )); then
+    UI_TTY=1
 fi
 
-if [[ -t 1 ]]; then
+# Если запуск неинтерактивный и режим не задан флагом — не зависаем на меню.
+if (( ! TTY && ! SKIP_MENU )); then
+    ASSUME_YES=1
+fi
+
+# fd 3 — «настоящий» терминал для меню, прогресс-бара и вопросов.
+if (( UI_TTY )); then
+    exec 3>/dev/tty
+else
+    exec 3>&1
+fi
+
+if (( UI_TTY )); then
     C_RESET=$'\033[0m'; C_BOLD=$'\033[1m'; C_DIM=$'\033[2m'
     C_CYAN=$'\033[1;36m'; C_GREEN=$'\033[1;32m'; C_YELLOW=$'\033[1;33m'
     C_RED=$'\033[1;31m'; C_MAGENTA=$'\033[1;35m'; C_BLUE=$'\033[1;34m'
@@ -106,6 +155,460 @@ else
     C_YELLOW=""; C_RED=""; C_MAGENTA=""; C_BLUE=""
 fi
 
+init_log() {
+    local dir
+    dir="$(dirname "$LOG_FILE")"
+    if ! mkdir -p "$dir" 2>/dev/null || ! : >"$LOG_FILE" 2>/dev/null; then
+        # /tmp недоступен или файл принадлежит другому пользователю —
+        # уходим в личный state-каталог, а не в общий /tmp.
+        LOG_FILE="${STATE_HOME:-$HOME/.local/state}/omegonel/install.log"
+        mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null || true
+        : >"$LOG_FILE" 2>/dev/null || LOG_FILE="/dev/null"
+    fi
+    chmod 600 "$LOG_FILE" 2>/dev/null || true
+    {
+        printf 'omegonel %s — %s\n' "$VERSION" "$(date '+%F %T')"
+        printf 'repo: %s\n' "$REPO_DIR"
+        printf 'args: %s\n' "$*"
+        printf 'mode: %s packages=%s dry_run=%s rgb=%s chsh=%s clean=%s\n\n' \
+            "$MODE" "$DO_PACKAGES" "$DRY_RUN" "$WITH_RGB" "$NO_CHSH" "$CLEAN"
+    } >>"$LOG_FILE"
+}
+
+log_line() { printf '%s\n' "$*" >>"$LOG_FILE"; }
+log_cmd()  { printf '+ %s\n' "$*" >>"$LOG_FILE"; }
+
+init_log "$@"
+
+# ---------------------------------------------------------------------------
+#  Прогресс-бар
+# ---------------------------------------------------------------------------
+PROGRESS_TOTAL=0
+PROGRESS_DONE=0
+PROGRESS_ACTIVE=0
+PROGRESS_WIDTH=32
+PROGRESS_LABEL=""
+PROGRESS_ERRORS=()
+
+progress_init() {
+    PROGRESS_TOTAL="${1:-100}"
+    PROGRESS_DONE=0
+    PROGRESS_ERRORS=()
+    if (( DRY_RUN || ! UI_TTY )); then
+        PROGRESS_ACTIVE=0
+        return 0
+    fi
+    PROGRESS_ACTIVE=1
+    local cols="${COLUMNS:-}"
+    if [[ -z "$cols" ]]; then
+        cols="$(tput cols 2>/dev/null || echo 80)"
+    fi
+    [[ "$cols" =~ ^[0-9]+$ ]] || cols=80
+    PROGRESS_WIDTH=$((cols - 46))
+    (( PROGRESS_WIDTH > 40 )) && PROGRESS_WIDTH=40
+    (( PROGRESS_WIDTH < 12 )) && PROGRESS_WIDTH=12
+    progress_render
+}
+
+progress_render() {
+    (( PROGRESS_ACTIVE && UI_TTY )) || return 0
+    local pct=0 filled empty label="$PROGRESS_LABEL"
+    local bar_fill="" bar_empty=""
+    (( PROGRESS_TOTAL > 0 )) && pct=$((PROGRESS_DONE * 100 / PROGRESS_TOTAL))
+    (( pct > 100 )) && pct=100
+    filled=$((pct * PROGRESS_WIDTH / 100))
+    empty=$((PROGRESS_WIDTH - filled))
+    printf -v bar_fill '%*s' "$filled" ''
+    printf -v bar_empty '%*s' "$empty" ''
+    bar_fill=${bar_fill// /█}
+    bar_empty=${bar_empty// /░}
+    if (( ${#label} > 24 )); then
+        label="${label:0:23}…"
+    fi
+    printf '\r%s[%s%s%s%s]%s %3d%%  %s%-24s%s\033[K' \
+        "$C_DIM" "$C_GREEN" "$bar_fill" "$C_DIM" "$bar_empty" "$C_RESET" \
+        "$pct" "$C_DIM" "$label" "$C_RESET" >&3
+}
+
+progress_pause() {
+    if (( PROGRESS_ACTIVE && UI_TTY )); then
+        printf '\r\033[2K' >&3
+    fi
+    return 0
+}
+
+progress_step() {
+    local label="$1" weight="$2"
+    shift 2
+    PROGRESS_LABEL="$label"
+    progress_render
+    local rc=0
+    if (( PROGRESS_ACTIVE )); then
+        if "$@" >>"$LOG_FILE" 2>&1; then rc=0; else rc=$?; fi
+    else
+        if (( TTY )); then
+            # dry-run / --no-tui: показываем вывод, но дублируем его в лог.
+            if "$@" 2>&1 | tee -a "$LOG_FILE"; then rc=0; else rc=$?; fi
+        else
+            if "$@" >>"$LOG_FILE" 2>&1; then rc=0; else rc=$?; fi
+        fi
+    fi
+    PROGRESS_DONE=$((PROGRESS_DONE + weight))
+    (( PROGRESS_DONE > PROGRESS_TOTAL )) && PROGRESS_DONE=$PROGRESS_TOTAL
+    if (( rc != 0 )); then
+        PROGRESS_ERRORS+=("$label")
+        log_line "!!! шаг «$label» завершился с кодом $rc"
+    fi
+    progress_render
+    return 0
+}
+
+progress_finish() {
+    if (( PROGRESS_ACTIVE )); then
+        PROGRESS_DONE=$PROGRESS_TOTAL
+        PROGRESS_LABEL="Готово"
+        progress_render
+        printf '\n' >&3
+        PROGRESS_ACTIVE=0
+    fi
+    if (( ${#PROGRESS_ERRORS[@]} )); then
+        printf '\n%s! Некоторые шаги завершились с ошибкой:%s\n' "$C_YELLOW" "$C_RESET" >&3
+        local step
+        for step in "${PROGRESS_ERRORS[@]}"; do
+            printf '   - %s\n' "$step" >&3
+        done
+        printf '   Подробности: %s\n' "$LOG_FILE" >&3
+    fi
+}
+
+# ---------------------------------------------------------------------------
+#  Вопросы и sudo
+# ---------------------------------------------------------------------------
+ui_confirm() {
+    local prompt="$1" default="${2:-y}" answer suffix
+    (( ASSUME_YES )) && return 0
+    (( INTERACTIVE )) || return 1
+    if [[ "$default" == y ]]; then suffix="[Y/n]"; else suffix="[y/N]"; fi
+    progress_pause
+    printf '%s%s%s %s ' "$C_YELLOW" "$prompt" "$C_RESET" "$suffix" >&3
+    IFS= read -r answer </dev/tty || answer=""
+    # Стираем строку с вопросом и ответом, возвращая чистый интерфейс.
+    printf '\033[1A\r\033[2K' >&3
+    progress_render
+    case "$answer" in
+        "")       [[ "$default" == y ]] ;;
+        [YyДд]*)  true ;;
+        [NnНн]*)  false ;;
+        *)        [[ "$default" == y ]] ;;
+    esac
+}
+
+start_sudo_keepalive() {
+    (( EUID == 0 )) && return 0
+    [[ -n "$SUDO" ]] || return 0
+    [[ -n "$SUDO_KEEPALIVE_PID" ]] && return 0
+    (
+        while sleep 50; do
+            sudo -n true >/dev/null 2>&1 || exit 0
+        done
+    ) &
+    SUDO_KEEPALIVE_PID=$!
+}
+
+sudo_auth() {
+    (( EUID == 0 )) && { SUDO_AUTH_OK=1; return 0; }
+    [[ -n "$SUDO" ]] || { SUDO_NO_RIGHTS=1; return 2; }
+    (( SUDO_AUTH_OK )) && return 0
+
+    if sudo -n true >>"$LOG_FILE" 2>&1; then
+        SUDO_AUTH_OK=1
+        start_sudo_keepalive
+        return 0
+    fi
+
+    # Пароль уже спрашивали и он не подошёл — не повторяем запрос
+    # (иначе preflight, chsh и reboot спрашивают по кругу).
+    (( SUDO_AUTH_FAILED )) && return 1
+    (( SUDO_NO_RIGHTS )) && return 2
+
+    # Проверяем, есть ли у пользователя право sudo вообще. Если есть, но
+    # нужен пароль, sudo пишет "a password is required"; если права нет —
+    # "not in the sudoers file" / "not allowed". Это позволяет сразу
+    # завершиться, а не крутить три бесполезных запроса пароля.
+    local probe
+    probe="$(LC_ALL=C sudo -n -l 2>&1 >/dev/null || true)"
+    case "$probe" in
+        *"not allowed"*|*"may not run sudo"*|*"not in the sudoers file"*)
+            SUDO_NO_RIGHTS=1
+            printf '\n%sУ пользователя %s нет прав sudo.%s\n' \
+                "$C_RED" "$(id -un)" "$C_RESET" >&3
+            printf '  Установка пакетов и смена оболочки невозможны.\n' >&3
+            printf '  Попросите администратора добавить вас в sudoers или запустите установщик от root.\n' >&3
+            return 2
+            ;;
+    esac
+
+    if (( ! INTERACTIVE )) || [[ ! -r /dev/tty || ! -w /dev/tty ]]; then
+        SUDO_AUTH_FAILED=1
+        printf '\n%sНет терминала для ввода пароля sudo — установка пакетов невозможна.%s\n' \
+            "$C_RED" "$C_RESET" >&3
+        return 1
+    fi
+
+    local tries=0 pass stty_saved erase=0
+    while (( tries < 3 )); do
+        # Стираем строку с предыдущей ошибкой, а не копим их в терминале.
+        (( erase )) && printf '\033[1A\r\033[2K' >&3
+        progress_pause
+        printf '%sПароль sudo для %s:%s ' "$C_YELLOW" "$(id -un)" "$C_RESET" >&3
+        stty_saved="$(stty -g </dev/tty 2>/dev/null || true)"
+        [[ -n "$stty_saved" ]] && stty -echo </dev/tty 2>/dev/null || true
+        if ! IFS= read -rs pass </dev/tty; then
+            [[ -n "$stty_saved" ]] && stty "$stty_saved" </dev/tty 2>/dev/null || true
+            printf '\r\033[2K' >&3
+            printf '%sВвод пароля прерван.%s\n' "$C_RED" "$C_RESET" >&3
+            SUDO_AUTH_FAILED=1
+            progress_render
+            return 1
+        fi
+        [[ -n "$stty_saved" ]] && stty "$stty_saved" </dev/tty 2>/dev/null || true
+        # Пароль не эхоится, поэтому курсор остаётся на строке запроса.
+        printf '\r\033[2K' >&3
+        if printf '%s\n' "$pass" | sudo -S -p '' -v >>"$LOG_FILE" 2>&1; then
+            SUDO_AUTH_OK=1
+            start_sudo_keepalive
+            progress_render
+            return 0
+        fi
+        tries=$((tries + 1))
+        if (( tries < 3 )); then
+            printf '%sНеверный пароль sudo.%s Осталось попыток: %d\n' \
+                "$C_RED" "$C_RESET" "$((3 - tries))" >&3
+            erase=1
+        fi
+    done
+    # Все попытки исчерпаны: сообщаем один раз и больше не спрашиваем.
+    printf '%sНеверный пароль sudo. Авторизация не выполнена.%s\n' \
+        "$C_RED" "$C_RESET" >&3
+    SUDO_AUTH_FAILED=1
+    progress_render
+    return 1
+}
+
+# ---------------------------------------------------------------------------
+#  Логотип и меню
+# ---------------------------------------------------------------------------
+logo_source() {
+    local f
+    for f in "$REPO_DIR/thronel/new.txt" "$REPO_DIR/new.txt" "$HOME/new.txt"; do
+        if [[ -f "$f" ]]; then
+            cat "$f"
+            return 0
+        fi
+    done
+    cat <<'EOF'
+   ___                 _
+  / _ \ _ __ ___   ___| | ___ _ __
+ | | | | '_ ` _ \ / _ \ |/ _ \ '_ \
+ | |_| | | | | | |  __/ |  __/ | | |
+  \___/|_| |_| |_|\___|_|\___|_| |_|
+EOF
+}
+
+banner() {
+    local logo
+    logo="$(logo_source)"
+    if (( UI_TTY )); then
+        # Каждый экран меню начинается с чистого терминала, поэтому старое
+        # меню и подсказки не дублируются, а логотип остаётся наверху.
+        printf '\033[H\033[2J' >&3
+    fi
+    printf '%s%s%s\n' "$C_MAGENTA" "$logo" "$C_RESET" >&3
+    printf '  %sΩ omegonel %s · Arch Linux · Hyprland · Wayland%s\n\n' \
+        "$C_DIM" "$VERSION" "$C_RESET" >&3
+}
+
+restore_tty() {
+    if [[ -n "$MENU_STTY" ]]; then
+        stty "$MENU_STTY" </dev/tty 2>/dev/null || true
+        MENU_STTY=""
+    fi
+}
+
+menu_select() {
+    local prompt="$1"
+    shift
+    local -a items=("$@")
+    local count=${#items[@]}
+    local selected=0 i key seq seq2 lines
+
+    if (( count == 0 )); then
+        return 1
+    fi
+
+    if (( ! UI_TTY )); then
+        if [[ -t 0 ]]; then
+            local choice
+            printf '\n%s\n' "$prompt" >&3
+            for ((i = 0; i < count; i++)); do
+                printf '  %d) %s\n' "$((i + 1))" "${items[i]}" >&3
+            done
+            printf 'Выбор [1]: ' >&3
+            IFS= read -r choice </dev/tty || choice=""
+            printf '\033[1A\r\033[2K' >&3
+            choice="${choice:-1}"
+            if [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= count )); then
+                printf '%s\n' "${items[choice - 1]}"
+                return 0
+            fi
+            printf '%s\n' "${items[0]}"
+            return 0
+        fi
+        printf '%s\n' "${items[0]}"
+        return 0
+    fi
+
+    MENU_STTY="$(stty -g </dev/tty 2>/dev/null || true)"
+    [[ -n "$MENU_STTY" ]] && stty -echo -icanon min 1 time 0 </dev/tty 2>/dev/null || true
+    lines=$((count + 2))
+
+    while true; do
+        printf '\r\033[2K%s%s%s\n' "$C_CYAN" "$prompt" "$C_RESET" >&3
+        for ((i = 0; i < count; i++)); do
+            if (( i == selected )); then
+                printf '\r\033[2K  %s❯ %s%s\n' "$C_MAGENTA" "${items[i]}" "$C_RESET" >&3
+            else
+                printf '\r\033[2K    %s\n' "${items[i]}" >&3
+            fi
+        done
+        printf '\r\033[2K  %s↑/↓ · Enter — выбрать%s\n' "$C_DIM" "$C_RESET" >&3
+
+        IFS= read -rsn1 key </dev/tty || key=""
+        case "$key" in
+            "") break ;;
+            [jJ]) selected=$(((selected + 1) % count)) ;;
+            [kK]) selected=$(((selected - 1 + count) % count)) ;;
+            [1-9])
+                if (( key >= 1 && key <= count )); then
+                    selected=$((key - 1))
+                fi
+                ;;
+            $'\e')
+                seq=""
+                IFS= read -rsn1 -t 0.01 seq </dev/tty || true
+                if [[ "$seq" == "[" ]]; then
+                    seq2=""
+                    IFS= read -rsn1 -t 0.01 seq2 </dev/tty || true
+                    case "$seq2" in
+                        A) selected=$(((selected - 1 + count) % count)) ;;
+                        B) selected=$(((selected + 1) % count)) ;;
+                    esac
+                fi
+                ;;
+        esac
+        printf '\033[%dA\r' "$lines" >&3
+    done
+
+    # Курсор уже возвращён в начало блока меню — стираем его целиком.
+    printf '\033[J' >&3
+    restore_tty
+    printf '%s\n' "${items[selected]}"
+}
+
+menu_settings() {
+    local choice rgb chsh clean verbose
+    while true; do
+        banner
+        rgb="выкл";     (( WITH_RGB )) && rgb="вкл"
+        chsh="да";      (( NO_CHSH ))  && chsh="нет"
+        clean="нет";    (( CLEAN ))    && clean="да"
+        verbose="нет";  (( VERBOSE ))  && verbose="да"
+        choice="$(menu_select "Настройки установки (Enter — переключить):" \
+            "OpenRGB / подсветка: $rgb" \
+            "zsh оболочкой входа: $chsh" \
+            "Удалять лишние файлы (--clean): $clean" \
+            "Подробный лог команд (--verbose): $verbose" \
+            "← Назад")" || return 0
+        case "$choice" in
+            "OpenRGB"*) WITH_RGB=$((!WITH_RGB)) ;;
+            "zsh"*)     NO_CHSH=$((!NO_CHSH)) ;;
+            "Удалять"*) CLEAN=$((!CLEAN)) ;;
+            "Подробный"*) VERBOSE=$((!VERBOSE)) ;;
+            "← Назад"|"") return 0 ;;
+        esac
+    done
+}
+
+main_menu() {
+    local choice
+    while true; do
+        banner
+        choice="$(menu_select "Выберите режим установки:" \
+            "Полная установка — Yes for all" \
+            "Полная установка — с подтверждениями" \
+            "Только конфиги (без пакетов)" \
+            "Обновить конфиги (пакеты уже стоят)" \
+            "Dry-run — показать план, ничего не менять" \
+            "Восстановить конфиги из резервной копии" \
+            "Сохранить живые конфиги в репозиторий" \
+            "Диагностика системы" \
+            "Настройки установки…" \
+            "Выход")" || exit 0
+        case "$choice" in
+            "Полная установка — Yes for all")
+                MODE=install; DO_PACKAGES=1; ASSUME_YES=1
+                return 0
+                ;;
+            "Полная установка — с подтверждениями")
+                MODE=install; DO_PACKAGES=1; ASSUME_YES=0
+                return 0
+                ;;
+            "Только конфиги"*)
+                MODE=install; DO_PACKAGES=0; ASSUME_YES=0
+                return 0
+                ;;
+            "Обновить конфиги"*)
+                MODE=update; DO_PACKAGES=0
+                return 0
+                ;;
+            "Dry-run"*)
+                MODE=install; DRY_RUN=1; ASSUME_YES=1; DO_PACKAGES=1
+                return 0
+                ;;
+            "Восстановить"*)
+                MODE=uninstall
+                return 0
+                ;;
+            "Сохранить"*)
+                MODE=backup
+                return 0
+                ;;
+            "Диагностика"*)
+                MODE=doctor
+                return 0
+                ;;
+            "Настройки"*)
+                menu_settings
+                ;;
+            "Выход")
+                exit 0
+                ;;
+        esac
+    done
+}
+
+cleanup() {
+    restore_tty
+    if [[ -n "$SUDO_KEEPALIVE_PID" ]]; then
+        kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT TERM
+
+# ---------------------------------------------------------------------------
+#  Служебный вывод (попадает в лог, а не в терминал)
+# ---------------------------------------------------------------------------
 say()  { printf '\n%s==> %s%s\n' "$C_CYAN" "$*" "$C_RESET"; }
 ok()   { printf '  %s✓%s %s\n' "$C_GREEN" "$C_RESET" "$*"; }
 warn() { printf '  %s!%s %s\n' "$C_YELLOW" "$C_RESET" "$*"; }
@@ -113,84 +616,13 @@ err()  { printf '  %s✗%s %s\n' "$C_RED" "$C_RESET" "$*" >&2; }
 info() { printf '  %s·%s %s\n' "$C_DIM" "$C_RESET" "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
-banner() {
-    if have gum && (( INTERACTIVE )); then
-        gum style \
-            --border rounded --border-foreground 212 \
-            --margin "1 2" --padding "1 3" \
-            --foreground 212 --bold \
-            "Ω  omegonel  $VERSION" \
-            "Arch Linux · Hyprland · Wayland · AMD ready"
-    else
-        printf '\n%s' "$C_MAGENTA"
-        cat <<'EOF'
-   ___                 _
-  / _ \ _ __ ___   ___| | ___ _ __
- | | | | '_ ` _ \ / _ \ |/ _ \ '_ \
- | |_| | | | | | |  __/ |  __/ | | |
-  \___/|_| |_| |_|\___|_|\___|_| |_|
-EOF
-        printf '%s' "$C_RESET"
-        printf '  %sArch Linux · Hyprland · Wayland · AMD ready%s\n' "$C_DIM" "$C_RESET"
-    fi
-}
-
-ui_confirm() {
-    local prompt="$1" default="${2:-y}"
-    (( ASSUME_YES )) && return 0
-    (( INTERACTIVE )) || return 1
-    if have gum; then
-        local gdefault=no
-        [[ "$default" == "y" ]] && gdefault=yes
-        gum confirm --default="$gdefault" "$prompt"
-        return $?
-    fi
-    local answer
-    if [[ "$default" == "y" ]]; then
-        read -r -p "$prompt [Y/n] " answer
-        [[ -z "$answer" || "$answer" =~ ^[YyДд]$ ]]
-    else
-        read -r -p "$prompt [y/N] " answer
-        [[ "$answer" =~ ^[YyДд]$ ]]
-    fi
-}
-
-ui_choose() {
-    local prompt="$1"; shift
-    (( INTERACTIVE )) || { printf '%s\n' "$1"; return 0; }
-    if have gum; then
-        gum choose --header "$prompt" "$@"
-        return $?
-    fi
-    printf '\n%s\n' "$prompt" >&2
-    local i=1 item
-    for item in "$@"; do
-        printf '  %d) %s\n' "$i" "$item" >&2
-        i=$((i + 1))
-    done
-    local choice
-    read -r -p "Выбор [1]: " choice
-    choice="${choice:-1}"
-    if [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= $# )); then
-        eval "printf '%s\n' \"\${$choice}\""
-    else
-        printf '%s\n' "$1"
-    fi
-}
-
-ui_spin() {
-    local title="$1"; shift
-    if have gum && (( INTERACTIVE )); then
-        gum spin --spinner dot --title "$title" -- "$@"
-    else
-        info "$title"
-        "$@"
-    fi
-}
-
+# ---------------------------------------------------------------------------
+#  Логирование команд
+# ---------------------------------------------------------------------------
 run() {
+    log_cmd "$*"
     if (( VERBOSE )); then
-        printf '  %s$%s %s\n' "$C_DIM" "$C_RESET" "$*"
+        printf '  $ %s\n' "$*"
     fi
     if (( DRY_RUN )); then
         printf '  [dry-run] %s\n' "$*"
@@ -199,18 +631,6 @@ run() {
     "$@"
 }
 
-# gum нужен только для интерактивного TUI. Предлагаем поставить, но не
-# настаиваем: без него установщик полностью работоспособен.
-bootstrap_gum() {
-    (( INTERACTIVE )) || return 0
-    have gum && return 0
-    have pacman || return 0
-    (( DO_PACKAGES )) || return 0
-    if ui_confirm "Установить gum для красивого TUI? (иначе — обычный вывод)" y; then
-        ${SUDO:-} pacman -S --needed --noconfirm gum >/dev/null 2>&1 || \
-            warn "gum не установился — продолжаю без TUI"
-    fi
-}
 
 # ---------------------------------------------------------------------------
 #  Окружение
@@ -281,6 +701,45 @@ show_summary() {
 
 preflight() {
     say "Проверка зависимостей установщика"
+
+    if ! arch_like; then
+        warn "Это не Arch Linux. Пакеты не ставятся, конфиги всё равно можно установить."
+        DO_PACKAGES=0
+    fi
+
+    # Пароль спрашиваем один раз, пока виден прогресс-бар, и сразу стираем
+    # строку. Дальше sudo продлевается в фоне, чтобы pacman не перебил TUI.
+    if (( DO_PACKAGES )) && (( ! DRY_RUN )); then
+        if (( EUID != 0 )) && [[ -z "$SUDO" ]]; then
+            printf '\n%s✗%s sudo не найден, а без него нельзя установить пакеты.\n' \
+                "$C_RED" "$C_RESET" >&3
+            printf '  %s·%s Установите sudo или запустите: ./install.sh --no-packages\n' \
+                "$C_DIM" "$C_RESET" >&3
+            exit 1
+        fi
+        if (( EUID != 0 )); then
+            local sudo_rc=0
+            sudo_auth || sudo_rc=$?
+            if (( sudo_rc == 2 )); then
+                progress_pause
+                printf '\n%s✗%s У пользователя %s нет прав sudo — полная установка невозможна.\n' \
+                    "$C_RED" "$C_RESET" "$(id -un)" >&3
+                printf '  %s·%s Для установки только конфигов запустите: ./install.sh --no-packages\n' \
+                    "$C_DIM" "$C_RESET" >&3
+                exit 1
+            elif (( sudo_rc != 0 )); then
+                # Пакеты без sudo поставить нельзя: не притворяемся, что
+                # установка прошла, и не доходим до 100% и предложения ребута.
+                progress_pause
+                printf '\n%s✗%s Авторизация sudo не выполнена — установка пакетов невозможна.\n' \
+                    "$C_RED" "$C_RESET" >&3
+                printf '  %s·%s Проверьте пароль и запустите снова или используйте: ./install.sh --no-packages\n' \
+                    "$C_DIM" "$C_RESET" >&3
+                exit 1
+            fi
+        fi
+    fi
+
     local missing=()
     for c in rsync jq python3 git tar; do
         have "$c" || missing+=("$c")
@@ -289,7 +748,8 @@ preflight() {
         warn "Не найдены: ${missing[*]}"
         if arch_like && (( DO_PACKAGES )) && [[ -n "$SUDO" || $EUID -eq 0 ]]; then
             if ui_confirm "Поставить недостающие пакеты (rsync jq python git tar)?" y; then
-                run $SUDO pacman -S --needed --noconfirm rsync jq python git tar
+                run $SUDO pacman -S --needed --noconfirm rsync jq python git tar || \
+                    warn "Не удалось поставить недостающие пакеты"
             fi
         else
             warn "Установите их вручную: sudo pacman -S rsync jq python git tar"
@@ -298,16 +758,6 @@ preflight() {
         ok "rsync, jq, python3, git, tar"
     fi
 
-    if ! arch_like; then
-        warn "Это не Arch Linux. Пакеты не ставятся, конфиги всё равно можно установить."
-        DO_PACKAGES=0
-    fi
-    if (( DO_PACKAGES )) && [[ -n "$SUDO" ]] && (( ! DRY_RUN )); then
-        if ! $SUDO -v; then
-            warn "Нет прав sudo — установка пакетов отключена"
-            DO_PACKAGES=0
-        fi
-    fi
     if (( DRY_RUN )); then
         warn "Режим dry-run: файлы и пакеты не меняются"
     fi
@@ -351,6 +801,19 @@ set_default_shell() {
         return 0
     fi
 
+    # В режиме «только конфиги» пакеты не ставились, поэтому sudo мог ещё
+    # не спрашиваться. Запрашиваем пароль через общий TUI и стираем строку.
+    if (( EUID != 0 )); then
+        if [[ -z "$SUDO" ]]; then
+            warn "sudo не найден — оболочку не меняю"
+            return 0
+        fi
+        if ! sudo_auth; then
+            warn "Не удалось получить sudo — смена оболочки пропущена"
+            return 0
+        fi
+    fi
+
     # chsh принимает только оболочки из /etc/shells. На Arch zsh там есть,
     # но на всякий случай добавляем строку, если её нет.
     if ! grep -qx "$zsh_bin" /etc/shells 2>/dev/null; then
@@ -383,7 +846,8 @@ install_official() {
 
     say "Официальные пакеты: $(basename "$file") (${#pkgs[@]})"
     printf '  %s\n' "${pkgs[*]}"
-    if (( ! ASSUME_YES )) && ! ui_confirm "Установить их?" y; then
+    if (( ! ASSUME_YES )) && \
+       ! ui_confirm "Установить $(basename "$file") (${#pkgs[@]} пакетов)?" y; then
         warn "Пропущено"
         return 0
     fi
@@ -407,8 +871,8 @@ install_vendor_packages() {
             if multilib_enabled; then pkgs+=(lib32-nvidia-utils); fi
             ;;
         amd)
-            pkgs=(mesa mesa-utils vulkan-radeon libva-mesa-driver xf86-video-amdgpu)
-            if multilib_enabled; then pkgs+=(lib32-mesa lib32-vulkan-radeon lib32-libva-mesa-driver); fi
+            pkgs=(mesa mesa-utils vulkan-radeon xf86-video-amdgpu)
+            if multilib_enabled; then pkgs+=(lib32-mesa lib32-vulkan-radeon); fi
             ;;
         intel)
             pkgs=(mesa mesa-utils vulkan-intel intel-media-driver libva-intel-driver)
@@ -458,7 +922,7 @@ install_aur() {
     helper="$(aur_helper)"
     if [[ -z "$helper" ]]; then
         warn "AUR-хелпер не найден."
-        if (( INTERACTIVE )) && ui_confirm "Установить yay и поставить AUR-пакеты?" y; then
+        if (( INTERACTIVE )) && ui_confirm "Поставить yay и AUR-пакеты (${#pkgs[@]})?" y; then
             install_yay || { warn "AUR-пакеты пропущены: ${pkgs[*]}"; return 0; }
             helper="$(aur_helper)"
         else
@@ -470,7 +934,7 @@ install_aur() {
 
     say "AUR-пакеты: ${#pkgs[@]}"
     printf '  %s\n' "${pkgs[*]}"
-    if (( ! ASSUME_YES )) && ! ui_confirm "Установить их через $helper?" y; then
+    if (( ! ASSUME_YES )) && ! ui_confirm "Установить AUR-пакеты (${#pkgs[@]}) через $helper?" y; then
         warn "Пропущено"
         return 0
     fi
@@ -521,7 +985,7 @@ make_backup() {
         return 0
     fi
     mkdir -p "$BACKUP_DIR"
-    for d in hypr waybar quickshell foot kitty rofi dunst wlogout fastfetch btop cava yazi nvim \
+    for d in hypr waybar quickshell foot kitty rofi dunst wlogout fastfetch cava yazi nvim \
              gtk-3.0 gtk-4.0 nwg-look hypr-session-restore autostart omegonel OpenRGB devicetheming; do
         if [[ -e "$CONFIG_HOME/$d" ]]; then
             cp -a "$CONFIG_HOME/$d" "$BACKUP_DIR/"
@@ -611,16 +1075,25 @@ copy_dir() {
     run mkdir -p "$dst"
     if have rsync; then
         if (( CLEAN )); then
-            run rsync -a --delete \
+            if ! run rsync -a --delete \
                 --exclude '__pycache__/' --exclude '*.pyc' --exclude '*.bak*' \
-                "$src/" "$dst/"
+                "$src/" "$dst/"; then
+                warn "rsync не смог скопировать $rel"
+                return 1
+            fi
         else
-            run rsync -a \
+            if ! run rsync -a \
                 --exclude '__pycache__/' --exclude '*.pyc' --exclude '*.bak*' \
-                "$src/" "$dst/"
+                "$src/" "$dst/"; then
+                warn "rsync не смог скопировать $rel"
+                return 1
+            fi
         fi
     else
-        run cp -a "$src/." "$dst/"
+        if ! run cp -a "$src/." "$dst/"; then
+            warn "cp не смог скопировать $rel"
+            return 1
+        fi
     fi
     ok "$rel"
 }
@@ -632,39 +1105,43 @@ copy_file() {
     [[ -f "$src" ]] || return 0
     backup_path "$dst"
     run mkdir -p "$(dirname "$dst")"
-    run cp -a "$src" "$dst"
+    if ! run cp -a "$src" "$dst"; then
+        warn "cp не смог скопировать $rel"
+        return 1
+    fi
     ok "$rel"
 }
 
 copy_configs() {
     say "Конфиги → $CONFIG_HOME"
-    run mkdir -p "$CONFIG_HOME" "$LOCAL_BIN" "$STATE_HOME"
-    for d in hypr waybar quickshell foot kitty rofi dunst wlogout fastfetch btop cava yazi nvim \
+    local rc=0
+    run mkdir -p "$CONFIG_HOME" "$LOCAL_BIN" "$STATE_HOME" || rc=1
+    for d in hypr waybar quickshell foot kitty rofi dunst wlogout fastfetch cava yazi nvim \
              gtk-3.0 gtk-4.0 nwg-look hypr-session-restore autostart; do
-        copy_dir "$d"
+        copy_dir "$d" || rc=1
     done
     for f in starship.toml mimeapps.list; do
-        copy_file "$f"
+        copy_file "$f" || rc=1
     done
 
     # secret example
     if [[ -f "$REPO_DIR/config/omegonel/secrets.env.example" ]]; then
-        run mkdir -p "$SECRETS_DIR"
-        run cp -a "$REPO_DIR/config/omegonel/secrets.env.example" "$SECRETS_DIR/secrets.env.example"
+        run mkdir -p "$SECRETS_DIR" || rc=1
+        run cp -a "$REPO_DIR/config/omegonel/secrets.env.example" "$SECRETS_DIR/secrets.env.example" || rc=1
         ok "omegonel/secrets.env.example"
     fi
 
     # ~/.zshrc
     if [[ -f "$REPO_DIR/home/.zshrc" ]]; then
         backup_path "$HOME/.zshrc"
-        run cp -a "$REPO_DIR/home/.zshrc" "$HOME/.zshrc"
+        run cp -a "$REPO_DIR/home/.zshrc" "$HOME/.zshrc" || rc=1
         ok ".zshrc"
     fi
 
     # RGB/OpenRGB — только по запросу: профили привязаны к конкретному железу
     if (( WITH_RGB )); then
-        copy_dir "OpenRGB"
-        copy_dir "devicetheming"
+        copy_dir "OpenRGB" || rc=1
+        copy_dir "devicetheming" || rc=1
         warn "OpenRGB/калибровка скопированы как шаблон старого железа."
         warn "Проверьте зоны и при необходимости перекалибруйте: devicetheming zones && devicetheming calibrate"
     else
@@ -673,19 +1150,20 @@ copy_configs() {
 
     # custom commands
     say "Кастомные команды → $LOCAL_BIN"
-    run mkdir -p "$LOCAL_BIN"
+    run mkdir -p "$LOCAL_BIN" || rc=1
     local f name
     for f in "$REPO_DIR"/local/bin/*; do
         [[ -f "$f" ]] || continue
         name="$(basename "$f")"
         backup_path "$LOCAL_BIN/$name"
-        run cp -a "$f" "$LOCAL_BIN/$name"
-        (( DRY_RUN )) || chmod +x "$LOCAL_BIN/$name"
+        run cp -a "$f" "$LOCAL_BIN/$name" || rc=1
+        (( DRY_RUN )) || chmod +x "$LOCAL_BIN/$name" || rc=1
     done
     ok "$(find "$REPO_DIR/local/bin" -maxdepth 1 -type f | wc -l) команд"
 
     # helper scripts that omegonel calls from the repo
     (( DRY_RUN )) || chmod +x "$REPO_DIR/scripts/"*.sh 2>/dev/null || true
+    return "$rc"
 }
 
 wallpaper_dir_rel() {
@@ -835,66 +1313,118 @@ install_command_stub() {
 # ---------------------------------------------------------------------------
 #  Установка / обновление
 # ---------------------------------------------------------------------------
-do_install() {
-    show_summary
-    preflight
-    bootstrap_gum
+show_completion() {
+    local verb="${1:-установлен}"
+    if (( DRY_RUN )); then
+        printf '\n%sDry-run завершён — ничего не изменено.%s\n' "$C_GREEN" "$C_RESET" >&3
+        printf '  Полный план: %s\n' "$LOG_FILE" >&3
+        return 0
+    fi
+    printf '\n%s%s✓ omegonel %s.%s\n' "$C_GREEN" "$C_BOLD" "$verb" "$C_RESET" >&3
+    printf '  Лог:     %s\n' "$LOG_FILE" >&3
+    printf '  Бэкап:   %s\n' "$BACKUP_DIR" >&3
+    printf '  Секреты: %s\n' "$SECRETS_FILE" >&3
+    printf '  Дальше:  omegonel doctor · omegonel keys\n' >&3
+}
 
-    if (( DO_PACKAGES )); then
-        say "Пакеты"
-        install_packages
+ask_reboot() {
+    (( DRY_RUN )) && return 0
+    (( INTERACTIVE )) || return 0
+    local answer
+    printf '\n%sПерезагрузить сейчас?%s [Y/n] ' "$C_YELLOW" "$C_RESET" >&3
+    IFS= read -r answer </dev/tty || answer=""
+    # Стираем вопрос и ответ — в терминале остаётся только результат.
+    printf '\033[1A\r\033[2K' >&3
+    case "$answer" in
+        ""|[YyДд]*) ;;
+        *)
+            printf '%sПерезагрузка отменена.%s\n' "$C_DIM" "$C_RESET" >&3
+            return 0
+            ;;
+    esac
+
+    printf '%sПерезагрузка…%s\n' "$C_YELLOW" "$C_RESET" >&3
+    if (( EUID != 0 )) && [[ -n "$SUDO" ]] && ! sudo_auth; then
+        printf '%sНе удалось получить sudo. Перезагрузитесь вручную.%s\n' \
+            "$C_RED" "$C_RESET" >&3
+        return 0
+    fi
+    if (( EUID == 0 )); then
+        if ! systemctl reboot; then
+            printf '%sНе удалось перезагрузиться. Выполните: systemctl reboot%s\n' \
+                "$C_RED" "$C_RESET" >&3
+        fi
+    elif [[ -n "$SUDO" ]]; then
+        if ! $SUDO systemctl reboot; then
+            printf '%sНе удалось перезагрузиться. Выполните: sudo systemctl reboot%s\n' \
+                "$C_RED" "$C_RESET" >&3
+        fi
     else
-        warn "Установка пакетов отключена"
+        if ! systemctl reboot; then
+            printf '%sНе удалось перезагрузиться. Выполните: systemctl reboot%s\n' \
+                "$C_RED" "$C_RESET" >&3
+        fi
+    fi
+}
+
+do_install() {
+    local total=2 planned_packages=0
+    if (( DO_PACKAGES )); then
+        total=$((total + 40))
+        planned_packages=1
+    fi
+    total=$((total + 4 + 6 + 2 + 22 + 4 + 4 + 6 + 3 + 3 + 2 + 2))
+
+    progress_init "$total"
+    progress_step "Сводка системы" 2 show_summary
+    progress_step "Проверка зависимостей" 4 preflight
+
+    if (( planned_packages && ! DO_PACKAGES )); then
+        # preflight мог отключить пакеты (не Arch / нет sudo).
+        PROGRESS_TOTAL=$((PROGRESS_TOTAL - 40))
+        log_line "Шаг пакетов исключён из прогресса"
+    fi
+    if (( DO_PACKAGES )); then
+        progress_step "Пакеты и драйверы" 40 install_packages
+    else
+        log_line "Установка пакетов отключена"
     fi
 
-    make_backup
-    write_secrets
-    copy_configs
-    set_default_shell
-    install_wallpapers
-    substitute_paths
-    generate_monitors
-    run_theme
-    install_command_stub
-    reload_session
+    progress_step "Резервная копия" 6 make_backup
+    progress_step "Секреты" 2 write_secrets
+    progress_step "Конфиги" 22 copy_configs
+    progress_step "Оболочка входа" 4 set_default_shell
+    progress_step "Обои" 4 install_wallpapers
+    progress_step "Подстановка путей" 6 substitute_paths
+    progress_step "Мониторы" 3 generate_monitors
+    progress_step "Тема" 3 run_theme
+    progress_step "Команды" 2 install_command_stub
+    progress_step "Перезагрузка конфигов" 2 reload_session
 
-    cat <<EOF
-
-${C_GREEN}${C_BOLD}Ω omegonel установлен.${C_RESET}
-
-  Что дальше:
-    1. Заполните секреты:   ${C_BOLD}$SECRETS_FILE${C_RESET}
-    2. Откройте новый терминал (zsh уже оболочка по умолчанию)
-    3. Перезайдите в Hyprland или выполните: hyprctl reload
-    4. Диагностика:         ${C_BOLD}omegonel doctor${C_RESET}
-    5. Кейбинды:            ${C_BOLD}omegonel keys${C_RESET}
-    6. Команды:             ${C_BOLD}omegonel commands${C_RESET}
-    7. Мониторы:            ${C_BOLD}omegonel monitors${C_RESET} (после входа)
-    8. GPU:                 ${C_BOLD}omegonel gpu${C_RESET}
-
-  Резервная копия старых конфигов:
-    $BACKUP_DIR
-
-  Репозиторий:
-    $REPO_DIR
-
-EOF
+    progress_finish
+    ask_reboot
+    show_completion "установлен"
 }
 
 do_update() {
-    show_summary
-    preflight
-    make_backup
-    write_secrets
-    copy_configs
-    set_default_shell
-    install_wallpapers
-    substitute_paths
-    generate_monitors
-    run_theme
-    install_command_stub
-    reload_session
-    ok "обновление завершено (пакеты не трогались)"
+    local total=$((3 + 5 + 8 + 2 + 35 + 5 + 6 + 12 + 6 + 10 + 3 + 5))
+    progress_init "$total"
+    progress_step "Сводка системы" 3 show_summary
+    progress_step "Проверка зависимостей" 5 preflight
+    progress_step "Резервная копия" 8 make_backup
+    progress_step "Секреты" 2 write_secrets
+    progress_step "Конфиги" 35 copy_configs
+    progress_step "Оболочка входа" 5 set_default_shell
+    progress_step "Обои" 6 install_wallpapers
+    progress_step "Подстановка путей" 12 substitute_paths
+    progress_step "Мониторы" 6 generate_monitors
+    progress_step "Тема" 10 run_theme
+    progress_step "Команды" 3 install_command_stub
+    progress_step "Перезагрузка конфигов" 5 reload_session
+
+    progress_finish
+    ask_reboot
+    show_completion "обновлён (пакеты не трогались)"
 }
 
 do_uninstall() {
@@ -920,7 +1450,7 @@ do_uninstall() {
     make_backup
     if (( ! DRY_RUN )); then
         local item
-        for item in hypr waybar quickshell foot kitty rofi dunst wlogout fastfetch btop cava yazi nvim \
+        for item in hypr waybar quickshell foot kitty rofi dunst wlogout fastfetch cava yazi nvim \
                     gtk-3.0 gtk-4.0 nwg-look hypr-session-restore autostart omegonel OpenRGB devicetheming; do
             if [[ -d "$latest/$item" ]]; then
                 rm -rf "${CONFIG_HOME:?}/$item"
@@ -948,6 +1478,22 @@ do_uninstall() {
 # ---------------------------------------------------------------------------
 #  main
 # ---------------------------------------------------------------------------
+if (( ! SKIP_MENU )); then
+    if (( UI_TTY )); then
+        main_menu
+    else
+        # Не-интерактивный запуск без флагов: не задаём вопросы.
+        ASSUME_YES=1
+    fi
+elif (( UI_TTY )); then
+    # При запуске с флагами меню нет — показываем логотип один раз.
+    banner
+fi
+
+log_line "selected: mode=$MODE packages=$DO_PACKAGES assume_yes=$ASSUME_YES dry_run=$DRY_RUN rgb=$WITH_RGB no_chsh=$NO_CHSH clean=$CLEAN verbose=$VERBOSE"
+
+setup_sudo
+
 case "$MODE" in
     backup)
         exec bash "$REPO_DIR/scripts/backup.sh" "$@"
@@ -956,22 +1502,6 @@ case "$MODE" in
         exec bash "$REPO_DIR/scripts/doctor.sh" "$@"
         ;;
 esac
-
-banner
-setup_sudo
-
-if (( INTERACTIVE )) && [[ "$MODE" == "install" && $DO_PACKAGES -eq 1 ]]; then
-    choice="$(ui_choose "Что сделать?" \
-        "Полная установка (пакеты + конфиги)" \
-        "Только конфиги (без пакетов)" \
-        "Обновить конфиги (пакеты уже стоят)" \
-        "Выход")" || exit 0
-    case "$choice" in
-        "Только конфиги"*) DO_PACKAGES=0 ;;
-        "Обновить"*) MODE=update; DO_PACKAGES=0 ;;
-        "Выход") exit 0 ;;
-    esac
-fi
 
 case "$MODE" in
     install) do_install ;;

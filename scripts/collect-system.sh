@@ -5,10 +5,6 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 mkdir -p "$REPO/packages" "$REPO/system"
 
-pacman -Qqe > "$REPO/packages/pacman-explicit.txt"
-pacman -Qm  > "$REPO/packages/pacman-foreign.txt"
-{ flatpak list --app --columns=application,version 2>/dev/null || true; } > "$REPO/packages/flatpak.txt"
-
 cp /proc/cmdline "$REPO/system/kernel-cmdline.txt"
 cp /etc/fstab "$REPO/system/fstab.txt"
 { echo '# /etc/default/grub'; cat /etc/default/grub 2>/dev/null || true; } > "$REPO/system/grub-default.txt"

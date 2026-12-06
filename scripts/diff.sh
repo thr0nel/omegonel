@@ -14,7 +14,7 @@ git -C "$REPO" status --short --branch
 echo
 
 echo "=== отличия конфигов (только имена файлов) ==="
-for d in hypr waybar quickshell foot kitty rofi dunst wlogout fastfetch btop cava yazi nvim \
+for d in hypr waybar quickshell foot kitty rofi dunst wlogout fastfetch cava yazi nvim \
          gtk-3.0 gtk-4.0 nwg-look hypr-session-restore autostart OpenRGB devicetheming; do
     [[ -d "$CONFIG_HOME/$d" && -d "$REPO/config/$d" ]] || continue
     diff -rq \

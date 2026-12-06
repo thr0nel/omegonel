@@ -76,7 +76,7 @@ INFRA_EXES = {
     "sddm-helper", "uwsm", "signal-handler.sh", "waitpid",
     "polkit-kde-authentication-agent-1", "polkitd",
     "waybar", "dunst", "nm-applet", "wl-paste", "cliphist",
-    "qs", "quickshell", "awww-daemon", "playerctl", "nvtop",
+    "qs", "quickshell", "awww-daemon", "playerctl",
     "gpu_usage.sh", "bash", "zsh", "sh", "sleep", "jq", "tr",
     "grep", "sed", "awk", "pacman", "hyprctl", "zenity", "rofi",
     "xwaylandvideobridge", "xdg-open", "gio", "gtk-launch",

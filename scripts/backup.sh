@@ -56,7 +56,7 @@ ok "секреты → config/omegonel/secrets.env (игнорируется git
 
 # --- конфиги --------------------------------------------------------------
 say "Копирование конфигов"
-for d in hypr waybar quickshell foot kitty rofi dunst wlogout fastfetch btop cava yazi nvim \
+for d in hypr waybar quickshell foot kitty rofi dunst wlogout fastfetch cava yazi nvim \
          gtk-3.0 gtk-4.0 nwg-look hypr-session-restore autostart OpenRGB devicetheming; do
     [[ -d "$CONFIG_HOME/$d" ]] || continue
     mkdir -p "$REPO/config/$d"

@@ -8,7 +8,7 @@
 # ============================================================================
 set -uo pipefail
 
-VERSION="2.0.0"
+VERSION="3.0.0"
 
 die() { printf 'omegonel: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
@@ -66,6 +66,9 @@ omegonel — rice Thr0nel / Ωonel
   omegonel edit                Открыть репозиторий в $EDITOR.
   omegonel version             Версия команды.
 
+Установщик без флагов открывает меню под ASCII-логотипом и показывает
+общий прогресс-бар. Подробный лог: /tmp/omegonel_install_$USER.log
+
 Флаги установщика:
   --yes, -y           без вопросов (пакеты + конфиги)
   --no-packages       только конфиги
@@ -73,6 +76,10 @@ omegonel — rice Thr0nel / Ωonel
   --config-only       синоним --no-packages
   --update            обновление: конфиги + тема, без пакетов
   --with-rgb          скопировать OpenRGB/devicetheming калибровку
+  --no-chsh           не менять оболочку входа
+  --no-tui            без меню/прогресс-бара, обычный вывод
+  --clean             удалять лишние файлы
+  --verbose           писать команды в лог
   --force             синоним --yes: перезаписать без вопросов
 EOF
 }

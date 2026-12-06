@@ -12,7 +12,7 @@
 |---|---|
 | CPU | AMD (поддерживается `amd-ucode`) |
 | GPU | AMD Radeon (`amdgpu`) |
-| Драйвер | `mesa`, `vulkan-radeon` (RADV), `libva-mesa-driver` |
+| Драйвер | `mesa` (включает VA-API), `vulkan-radeon` (RADV) |
 | 32-бит | `lib32-mesa`, `lib32-vulkan-radeon` — если включён `multilib` |
 | Прошивка | `linux-firmware`, `linux-firmware-amdgpu` |
 | Мониторы | генерируются в `~/.config/hypr/monitors.lua` |
@@ -146,14 +146,14 @@ systemctl --user status pipewire wireplumber
 
 ## Пакеты
 
-* `packages/rice-deps.txt` — основной набор (AMD + Wayland);
+* `packages/rice-deps.txt` — только зависимости самого rice (AMD + Wayland);
 * `packages/rice-deps-multilib.txt` — 32-битные драйверы;
-* `packages/rice-deps-aur.txt` — AUR;
-* `packages/pacman-explicit.txt` — срез явно установленных пакетов;
-* `packages/pacman-foreign.txt` — AUR/foreign;
-* `packages/flatpak.txt` — Flatpak.
+* `packages/rice-deps-aur.txt` — AUR-пакеты, которые использует rice.
 
-Пересобрать срезы на своей машине:
+Личные приложения (игры, офис, мессенджеры, тяжёлые системные
+мониторы и т.п.) в манифесты не входят — ставьте их отдельно.
+
+Снимок текущей системы (железо, ядро, версии) пересобирается командой:
 
 ```bash
 ./scripts/collect-system.sh

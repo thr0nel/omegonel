@@ -28,9 +28,11 @@ cd ~/storage/omegonel
 
 Установщик:
 
-* показывает сводку системы и сам определяет GPU (AMD/NVIDIA/Intel);
-* предлагает поставить `gum` для красивого TUI;
-* ставит официальные пакеты, драйверы под вашу видеокарту и AUR-пакеты;
+* выводит ASCII-логотип из `thronel/new.txt` и интерактивное меню режимов;
+* показывает один общий прогресс-бар, а подробный вывод пишет в
+  `/tmp/omegonel_install_<пользователь>.log` — терминал остаётся чистым;
+* сам определяет GPU (AMD/NVIDIA/Intel) и ставит официальные пакеты,
+  драйверы и AUR-пакеты;
 * ставит `zsh`, `starship` и `fastfetch` и делает zsh оболочкой входа —
   промт и приветствие работают сразу, без ручной настройки;
 * делает резервную копию старых конфигов в `~/.config-backups/omegonel-ДАТА/`;
@@ -38,9 +40,18 @@ cd ~/storage/omegonel
 * подставляет ваш `$HOME` вместо `/home/thronel`;
 * выносит секреты в `~/.config/omegonel/secrets.env` (chmod 600);
 * генерирует `~/.config/hypr/monitors.lua` под ваши мониторы;
-* ставит обои `AS03.png` и пересобирает тему.
+* ставит обои `AS03.png`, пересобирает тему и предлагает перезагрузку.
 
-Флаги:
+Меню (запуск без аргументов):
+
+* **Полная установка — Yes for all** — пакеты + конфиги без вопросов;
+* **Полная установка — с подтверждениями** — спрашивает перед группами пакетов;
+* **Только конфиги** — если пакеты уже стоят;
+* **Обновить конфиги** — `git pull` уже сделан, пакеты не трогать;
+* **Dry-run**, **восстановление из бэкапа**, **бэкап**, **диагностика**,
+  **настройки** (`--with-rgb`, `--no-chsh`, `--clean`, `--verbose`) и **выход**.
+
+Флаги сохранены для автоматизации:
 
 ```bash
 ./install.sh --no-packages   # только конфиги
@@ -51,6 +62,8 @@ cd ~/storage/omegonel
 ./install.sh --no-chsh       # не делать zsh оболочкой входа
 ./install.sh --uninstall     # восстановить из резервной копии
 ```
+
+Лог установки: `/tmp/omegonel_install_$USER.log` (у каждого пользователя свой).
 
 ---
 
@@ -66,7 +79,7 @@ cd ~/storage/omegonel
 | **Сессия** | `hypr-session`: watcher, снимок окон и фоновых процессов, вопрос при входе и восстановление после ребута |
 | **Терминалы** | kitty и foot |
 | **GPU** | AMD amdgpu (по умолчанию), NVIDIA/Intel — автоопределение; мониторинг, PCIe-линк, watcher ошибок |
-| **Прочее** | rofi, dunst, wlogout, btop, cava, yazi, neovim (LazyVim), zsh + starship |
+| **Прочее** | rofi, dunst, wlogout, cava, yazi, neovim (LazyVim), zsh + starship |
 
 ---
 
@@ -74,12 +87,14 @@ cd ~/storage/omegonel
 
 Сборка рассчитана на `amdgpu` + Mesa/RADV и ставит:
 
-* `mesa`, `mesa-utils`, `vulkan-radeon`, `libva-mesa-driver`,
+* `mesa` (включает VA-API), `mesa-utils`, `vulkan-radeon`,
   `xf86-video-amdgpu`;
-* `lib32-mesa`, `lib32-vulkan-radeon`, `lib32-libva-mesa-driver` — если
+* `lib32-mesa`, `lib32-vulkan-radeon` — если
   включён `[multilib]` (Steam/Proton);
-* `linux-firmware-amdgpu`, `amd-ucode`;
-* `nvtop` для мониторинга.
+* `linux-firmware-amdgpu`, `amd-ucode`.
+
+Загрузка и температура GPU читаются напрямую из `sysfs` (`amdgpu`), без
+отдельных тяжёлых мониторов.
 
 Проверка:
 
@@ -193,8 +208,7 @@ omegonel path | edit            # репозиторий
 * Конфиг: `config/waybar/config.jsonc`
 * Стили: `config/waybar/style.css`
 * Цвета: `config/waybar/theme.jsonc` → генерируется `theme.css`
-* GPU: `config/waybar/scripts/gpu-common.sh` (AMD sysfs, NVIDIA `nvidia-smi`,
-  Intel/nvtop)
+* GPU: `config/waybar/scripts/gpu-common.sh` (AMD sysfs, NVIDIA `nvidia-smi`)
 * Эталон размеров: [`config/waybar/PILL_HEIGHTS.md`](config/waybar/PILL_HEIGHTS.md)
 
 Подробно: [`docs/WAYBAR.md`](docs/WAYBAR.md).
@@ -264,12 +278,13 @@ devicetheming on|off|status|restore   # подсветка платы/кулер
 
 ```
 omegonel/
-├── install.sh              # интерактивный установщик (gum/fallback)
+├── install.sh              # меню + общий прогресс-бар, лог в /tmp
+├── thronel/new.txt         # ASCII-логотип установщика
 ├── bin/omegonel            # удобная команда
 ├── config/                 # копия ~/.config (только нужные каталоги)
 ├── home/.zshrc             # zsh без секретов
 ├── local/bin/              # ВСЕ кастомные команды
-├── packages/               # пакеты: основные, multilib, AUR, flatpak
+├── packages/               # пакеты: основные, multilib, AUR
 ├── system/                 # железо, ядро, fstab, systemd, версии
 ├── docs/                   # INSTALL, KEYBINDS, COMMANDS, SYSTEM, ...
 └── scripts/                # backup / diff / doctor / gen-monitors / gpu-info
@@ -290,7 +305,7 @@ Rice снят на старом железе:
 
 * `hypr/monitors.lua` генерируется установщиком/`omegonel monitors`;
 * драйверы выбираются по вендору GPU;
-* `OpenRGB` и калибровка подсветки — только по флагу `--with-rgb`;
+* `OpenRGB` и калибровка подсветки — по флагу `--with-rgb` или в настройках меню;
 * `system/fstab.txt`, `grub-default.txt`, `kernel-cmdline.txt` — справочные
   срезы старой машины, установщик их не применяет.
 

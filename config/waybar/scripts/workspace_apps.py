@@ -64,7 +64,6 @@ ICON_ALIASES = {
     "org.kde.dolphin": "dolphin",
     "org.kde.konsole": "utilities-terminal",
     "org.kde.kolourpaint": "kolourpaint",
-    "org.keepassxc.keepassxc": "keepassxc",
     "obs": "obs",
     "mpv": "mpv",
     "foot": "foot",
