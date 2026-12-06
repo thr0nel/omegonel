@@ -725,7 +725,7 @@ class RuneEditorDialog(QDialog):
         self.raise_()
         self.activateWindow()
 
-    def _stop_rofi(self) -> None:
+    def _stop_rofi(self, *_args) -> None:
         if self._rofi is not None:
             try:
                 if self._rofi.state() != QProcess.NotRunning:
