@@ -1421,8 +1421,10 @@ def main() -> int:
         FOOT_OUTPUT.write_text(foot_ini, encoding="utf-8")
         KITTY_THEME.parent.mkdir(parents=True, exist_ok=True)
         KITTY_THEME.write_text(kitty_theme, encoding="utf-8")
-        NVIM_THEME.parent.mkdir(parents=True, exist_ok=True)
-        NVIM_THEME.write_text(nvim_lua, encoding="utf-8")
+        # Neovim может не устанавливаться: не создаём ему конфиг-каталог.
+        if (Path.home() / ".config/nvim").is_dir():
+            NVIM_THEME.parent.mkdir(parents=True, exist_ok=True)
+            NVIM_THEME.write_text(nvim_lua, encoding="utf-8")
         update_starship(cfg, starship_override)
         cava_written = update_cava(cfg, cava_colors)
         fastfetch_written = update_fastfetch(cfg, accents, foot_dark)

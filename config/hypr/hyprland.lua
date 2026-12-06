@@ -30,8 +30,24 @@ local mainMod = "SUPER"
 
 local terminal = "kitty"
 local menu = "rofi -show drun"
-local fileManager = "kitty zsh -c 'yazi; zsh'"
 local browser = "firefox"
+
+-- Выбор файлового менеджера и редактора из установщика.
+-- Файл генерируется install.sh; при его отсутствии работают значения rice.
+local fileManager = "kitty zsh -c 'yazi; zsh'"
+local editorCommand = "kitty nvim"
+local choicesFile = home .. "/.config/hypr/choices.lua"
+if file_exists(choicesFile) then
+	local ok, choices = pcall(dofile, choicesFile)
+	if ok and type(choices) == "table" then
+		if type(choices.file_manager) == "string" then
+			fileManager = choices.file_manager
+		end
+		if type(choices.editor) == "string" then
+			editorCommand = choices.editor
+		end
+	end
+end
 
 -- ----------------------------------------------------------------------------
 -- 2. МОНИТОРЫ
@@ -230,7 +246,12 @@ hl.config({
 hl.bind(mainMod .. " + Q", hl.dsp.exec_cmd(terminal))
 -- Закрыть окно: штатно, а если приложение зависло — принудительно (SIGTERM → SIGKILL)
 hl.bind(mainMod .. " + C", hl.dsp.exec_cmd(home .. "/.config/hypr/scripts/smart-close.sh"))
-hl.bind(mainMod .. " + E", hl.dsp.exec_cmd(fileManager))
+if fileManager ~= "" then
+	hl.bind(mainMod .. " + E", hl.dsp.exec_cmd(fileManager))
+end
+if editorCommand ~= "" then
+	hl.bind(mainMod .. " + SHIFT + E", hl.dsp.exec_cmd(editorCommand))
+end
 hl.bind(mainMod .. " + B", hl.dsp.exec_cmd(browser))
 hl.bind(mainMod .. " + F", hl.dsp.window.fullscreen({ mode = 0 }))
 hl.bind(mainMod .. " + R", hl.dsp.exec_cmd("pgrep -x rofi >/dev/null && pkill -x rofi || " .. menu))

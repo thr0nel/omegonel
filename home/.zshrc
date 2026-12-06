@@ -8,6 +8,13 @@
 : "${XDG_STATE_HOME:=$HOME/.local/state}"
 export XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME
 
+# Выбор файлового менеджера и редактора из установщика omegonel.
+if [[ -r "${XDG_CONFIG_HOME}/omegonel/choices.env" ]]; then
+    source "${XDG_CONFIG_HOME}/omegonel/choices.env"
+fi
+export EDITOR="${EDITOR:-${OMEGONEL_EDITOR_CMD:-nvim}}"
+export VISUAL="${VISUAL:-$EDITOR}"
+
 # ----------------------------------------------------------------------------
 # 1. ИСТОРИЯ
 # ----------------------------------------------------------------------------
@@ -116,7 +123,7 @@ unset _starship_cache
 # 4. АЛИАСЫ
 # ----------------------------------------------------------------------------
 
-alias vi='nvim'
+vi() { command "${EDITOR:-nvim}" "$@"; }
 alias off='omegonel-shutdown || systemctl poweroff'
 alias ls='ls --color=auto'
 alias ll='ls -lah'

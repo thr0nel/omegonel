@@ -132,5 +132,7 @@ omegonel path | edit       # репозиторий
 | `MONBRIGHT_DEVICE` | конкретная панель `/sys/class/backlight/*` |
 | `MONBRIGHT_BUS` | конкретная шина i2c для DDC/CI |
 | `KBD_BACKLIGHT_DEVICE` | конкретное LED-устройство подсветки клавиатуры |
+| `OMEGONEL_EDITOR_CMD` | редактор из установщика (`~/.config/omegonel/choices.env`) |
+| `OMEGONEL_FILE_MANAGER` | файловый менеджер из установщика |
 | `SWAPFILE`, `SIZE` | путь/размер swap в `setup-swap` |
 | `ARCH_ISO`, `ARCH_DEV` | ISO и устройство для `write-arch-usb` / `verify-arch-usb` |

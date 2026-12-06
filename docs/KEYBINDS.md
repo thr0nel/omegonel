@@ -9,7 +9,8 @@
 |---|---|---|
 | `Super + Q` | терминал | `kitty` |
 | `Super + B` | браузер | `firefox` |
-| `Super + E` | файловый менеджер | `kitty zsh -c 'yazi; zsh'` |
+| `Super + E` | файловый менеджер из установщика | Yazi / Dolphin / Nautilus / Thunar / PCManFM |
+| `Super + Shift + E` | редактор из установщика | Neovim / VS Code / Zed / Helix / Kate / Emacs |
 | `Super + R` | меню приложений | `rofi -show drun` (повторное нажатие закрывает) |
 | `Super + C` | закрыть активное окно | `hypr/scripts/smart-close.sh` (SIGTERM → SIGKILL) |
 | `Super + F` | полноэкранный режим | `hl.dsp.window.fullscreen({ mode = 0 })` |

@@ -37,6 +37,9 @@ cd ~/storage/omegonel
 * адаптирует систему под железо: udev/группы для яркости и подсветки,
   `i2c-dev`, `nvidia_drm.modeset=1`, microcode в initramfs, сервисы
   питания/Bluetooth/ASUS;
+* **выбирает файловый менеджер и редактор**: Yazi/Nvim с конфигом rice,
+  Dolphin, Nautilus, Thunar, PCManFM, VS Code, Zed, Helix, Kate, Emacs
+  (или «не устанавливать»);
 * ставит `zsh`, `starship` и `fastfetch` и делает zsh оболочкой входа —
   промт и приветствие работают сразу, без ручной настройки;
 * делает резервную копию старых конфигов в `~/.config-backups/omegonel-ДАТА/`;
@@ -53,8 +56,8 @@ cd ~/storage/omegonel
 * **Только конфиги** — если пакеты уже стоят;
 * **Обновить конфиги** — `git pull` уже сделан, пакеты не трогать;
 * **Dry-run**, **восстановление из бэкапа**, **бэкап**, **диагностика**,
-  **настройки** (`--with-rgb`, `--with-shutdown`, `--with-plymouth`,
-  `--no-chsh`, `--clean`, `--verbose`) и **выход**.
+  **настройки** (файловый менеджер, редактор, `--with-rgb`, `--with-shutdown`,
+  `--with-plymouth`, `--no-chsh`, `--clean`, `--verbose`) и **выход**.
 
 Флаги сохранены для автоматизации:
 
@@ -67,6 +70,8 @@ cd ~/storage/omegonel
 ./install.sh --with-shutdown # плавное выключение + тихий boot
 ./install.sh --with-plymouth # чёрный экран загрузки (Plymouth)
 ./install.sh --no-hw         # не трогать udev/группы/сервисы оборудования
+./install.sh --file-manager=dolphin  # yazi|dolphin|nautilus|thunar|pcmanfm|none
+./install.sh --editor=code           # nvim|code|zed|helix|kate|emacs|none
 ./install.sh --no-chsh       # не делать zsh оболочкой входа
 ./install.sh --uninstall     # восстановить из резервной копии
 ```
@@ -89,6 +94,7 @@ cd ~/storage/omegonel
 | **Сессия** | `hypr-session`: watcher, снимок окон и фоновых процессов, вопрос при входе и восстановление после ребута |
 | **Выключение** | `omegonel-shutdown`: плавное затемнение экрана, гашение RGB и PWM-кулеров, тихий boot (`--with-shutdown`) |
 | **Терминалы** | kitty и foot |
+| **Файлы и редактор** | выбор в установщике: Yazi, Dolphin, Nautilus, Thunar, PCManFM и Neovim, VS Code, Zed, Helix, Kate, Emacs |
 | **GPU** | все карты сразу, гибридная графика, NVIDIA open/dkms по поколению; мониторинг, PCIe-линк, watcher ошибок |
 | **Прочее** | rofi, dunst, wlogout, cava, yazi, neovim (LazyVim), zsh + starship |
 
@@ -231,7 +237,8 @@ omegonel path | edit            # репозиторий
 |---|---|
 | `Super + Q` | терминал kitty |
 | `Super + B` | браузер Firefox |
-| `Super + E` | файловый менеджер yazi в kitty |
+| `Super + E` | файловый менеджер, выбранный в установщике |
+| `Super + Shift + E` | редактор, выбранный в установщике |
 | `Super + R` | rofi (drun/run/window) |
 | `Super + C` | закрыть окно (умно: SIGTERM → SIGKILL) |
 | `Super + F` | полноэкранный режим |

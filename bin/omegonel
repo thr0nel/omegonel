@@ -8,7 +8,7 @@
 # ============================================================================
 set -uo pipefail
 
-VERSION="3.2.0"
+VERSION="3.3.0"
 
 die() { printf 'omegonel: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
@@ -89,6 +89,8 @@ omegonel — rice Thr0nel / Ωonel
   --with-plymouth     чёрный Plymouth (включает --with-shutdown)
   --no-chsh           не менять оболочку входа
   --no-hw             не трогать udev/группы/сервисы оборудования
+  --file-manager=NAME yazi|dolphin|nautilus|thunar|pcmanfm|none
+  --editor=NAME       nvim|code|zed|helix|kate|emacs|none
   --no-tui            без меню/прогресс-бара, обычный вывод
   --clean             удалять лишние файлы
   --verbose           писать команды в лог
@@ -346,7 +348,9 @@ case "$cmd" in
     edit)
         need_repo
         cd "$REPO" || die "не могу перейти в $REPO"
-        exec "${EDITOR:-nvim}" "$REPO"
+        choices_env="${XDG_CONFIG_HOME:-$HOME/.config}/omegonel/choices.env"
+        [[ -r "$choices_env" ]] && . "$choices_env"
+        exec "${EDITOR:-${OMEGONEL_EDITOR_CMD:-nvim}}" "$REPO"
         ;;
     version|--version|-v)
         echo "omegonel $VERSION"

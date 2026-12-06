@@ -71,8 +71,7 @@ rofi
 dunst
 foot
 kitty
-yazi
-neovim
+# yazi/neovim и другие файловые менеджеры/редакторы выбираются в install.sh
 firefox
 firefox-i18n-ru
 cliphist

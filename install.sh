@@ -37,7 +37,7 @@
 # ============================================================================
 set -euo pipefail
 
-VERSION="3.2.0"
+VERSION="3.3.0"
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -73,6 +73,11 @@ INTERACTIVE=0
 TTY=0
 UI_TTY=0
 SKIP_MENU=0
+MENU_MODE=0
+APPS_CHOICES_SET=0
+# Файловый менеджер и редактор rice. Меняются в меню/флагами установщика.
+FILE_MANAGER="yazi"
+EDITOR_CHOICE="nvim"
 
 SUDO=""
 SUDO_KEEPALIVE_PID=""
@@ -101,6 +106,8 @@ usage() {
   ./install.sh --with-shutdown  кинематографичное выключение + тихий boot
   ./install.sh --with-plymouth  чёрный Plymouth (включает --with-shutdown)
   ./install.sh --no-hw          не трогать udev/группы/сервисы оборудования
+  ./install.sh --file-manager=dolphin   yazi|dolphin|nautilus|thunar|pcmanfm|none
+  ./install.sh --editor=code            nvim|code|zed|helix|kate|emacs|none
   ./install.sh --uninstall      восстановить из последней резервной копии
 
 Подробный лог установки: $LOG_FILE
@@ -124,6 +131,10 @@ for arg in "$@"; do
         --with-plymouth)           WITH_SHUTDOWN=1; WITH_PLYMOUTH=1 ;;
         --no-chsh)                 NO_CHSH=1 ;;
         --no-hw)                   NO_HW=1 ;;
+        --file-manager=*|--fm=*)
+            FILE_MANAGER="${arg#*=}"; APPS_CHOICES_SET=1; SKIP_MENU=1 ;;
+        --editor=*|--ed=*)
+            EDITOR_CHOICE="${arg#*=}"; APPS_CHOICES_SET=1; SKIP_MENU=1 ;;
         --no-tui)                  NO_TUI=1; SKIP_MENU=1 ;;
         --clean)                   CLEAN=1 ;;
         --verbose|-v)              VERBOSE=1 ;;
@@ -135,6 +146,23 @@ for arg in "$@"; do
             ;;
     esac
 done
+
+case "$FILE_MANAGER" in
+    yazi|dolphin|nautilus|thunar|pcmanfm|none) ;;
+    *)
+        printf 'install.sh: неизвестный файловый менеджер «%s»\n' "$FILE_MANAGER" >&2
+        printf 'Доступно: yazi, dolphin, nautilus, thunar, pcmanfm, none\n' >&2
+        exit 2
+        ;;
+esac
+case "$EDITOR_CHOICE" in
+    nvim|code|zed|helix|kate|emacs|none) ;;
+    *)
+        printf 'install.sh: неизвестный редактор «%s»\n' "$EDITOR_CHOICE" >&2
+        printf 'Доступно: nvim, code, zed, helix, kate, emacs, none\n' >&2
+        exit 2
+        ;;
+esac
 
 # ---------------------------------------------------------------------------
 #  Терминал и лог
@@ -528,6 +556,175 @@ menu_select() {
     printf '%s\n' "${items[selected]}"
 }
 
+# ---------------------------------------------------------------------------
+#  Файловый менеджер и редактор
+# ---------------------------------------------------------------------------
+fm_label() {
+    case "$1" in
+        yazi)     echo "Yazi — терминал, конфиг rice" ;;
+        dolphin)  echo "Dolphin — KDE" ;;
+        nautilus) echo "Nautilus — GNOME" ;;
+        thunar)   echo "Thunar — XFCE" ;;
+        pcmanfm)  echo "PCManFM — LXDE" ;;
+        none)     echo "Не устанавливать" ;;
+        *)        echo "$1" ;;
+    esac
+}
+
+fm_command() {
+    case "$1" in
+        yazi)     echo "kitty zsh -c 'yazi; zsh'" ;;
+        dolphin)  echo "dolphin" ;;
+        nautilus) echo "nautilus" ;;
+        thunar)   echo "thunar" ;;
+        pcmanfm)  echo "pcmanfm" ;;
+        *)        echo "" ;;
+    esac
+}
+
+fm_packages() {
+    case "$1" in
+        yazi)     echo "yazi" ;;
+        dolphin)  echo "dolphin" ;;
+        nautilus) echo "nautilus" ;;
+        thunar)   echo "thunar thunar-volman gvfs" ;;
+        pcmanfm)  echo "pcmanfm gvfs" ;;
+        *)        echo "" ;;
+    esac
+}
+
+fm_desktop() {
+    case "$1" in
+        dolphin)  echo "org.kde.dolphin.desktop" ;;
+        nautilus) echo "org.gnome.Nautilus.desktop" ;;
+        thunar)   echo "thunar.desktop" ;;
+        pcmanfm)  echo "pcmanfm.desktop" ;;
+        *)        echo "" ;;
+    esac
+}
+
+ed_label() {
+    case "$1" in
+        nvim)  echo "Neovim — конфиг rice / LazyVim" ;;
+        code)  echo "VS Code — Code OSS" ;;
+        zed)   echo "Zed" ;;
+        helix) echo "Helix — терминал" ;;
+        kate)  echo "Kate — KDE" ;;
+        emacs) echo "Emacs" ;;
+        none)  echo "Не устанавливать" ;;
+        *)     echo "$1" ;;
+    esac
+}
+
+ed_command() {
+    case "$1" in
+        nvim)  echo "kitty nvim" ;;
+        code)  echo "code" ;;
+        zed)   echo "zed" ;;
+        helix) echo "kitty hx" ;;
+        kate)  echo "kate" ;;
+        emacs) echo "emacs" ;;
+        *)     echo "" ;;
+    esac
+}
+
+ed_env_command() {
+    case "$1" in
+        nvim)  echo "nvim" ;;
+        code)  echo "code" ;;
+        zed)   echo "zed" ;;
+        helix) echo "hx" ;;
+        kate)  echo "kate" ;;
+        emacs) echo "emacs" ;;
+        *)     echo "" ;;
+    esac
+}
+
+ed_packages() {
+    case "$1" in
+        nvim)  echo "neovim" ;;
+        code)  echo "code" ;;
+        zed)   echo "zed" ;;
+        helix) echo "helix" ;;
+        kate)  echo "kate" ;;
+        emacs) echo "emacs" ;;
+        *)     echo "" ;;
+    esac
+}
+
+ed_desktop() {
+    case "$1" in
+        nvim)  echo "nvim.desktop" ;;
+        code)  echo "code-oss.desktop" ;;
+        zed)   echo "zed.desktop" ;;
+        kate)  echo "org.kde.kate.desktop" ;;
+        emacs) echo "emacs.desktop" ;;
+        *)     echo "" ;;
+    esac
+}
+
+choose_file_manager() {
+    local choice
+    choice="$(menu_select "Файловый менеджер (сейчас: $(fm_label "$FILE_MANAGER")):" \
+        "$(fm_label yazi)" \
+        "$(fm_label dolphin)" \
+        "$(fm_label nautilus)" \
+        "$(fm_label thunar)" \
+        "$(fm_label pcmanfm)" \
+        "$(fm_label none)")" || return 0
+    case "$choice" in
+        Yazi*)     FILE_MANAGER=yazi ;;
+        Dolphin*)  FILE_MANAGER=dolphin ;;
+        Nautilus*) FILE_MANAGER=nautilus ;;
+        Thunar*)   FILE_MANAGER=thunar ;;
+        PCManFM*)  FILE_MANAGER=pcmanfm ;;
+        "Не устанавливать") FILE_MANAGER=none ;;
+    esac
+    APPS_CHOICES_SET=1
+}
+
+choose_editor() {
+    local choice
+    choice="$(menu_select "Редактор (сейчас: $(ed_label "$EDITOR_CHOICE")):" \
+        "$(ed_label nvim)" \
+        "$(ed_label code)" \
+        "$(ed_label zed)" \
+        "$(ed_label helix)" \
+        "$(ed_label kate)" \
+        "$(ed_label emacs)" \
+        "$(ed_label none)")" || return 0
+    case "$choice" in
+        Neovim*) EDITOR_CHOICE=nvim ;;
+        "VS Code"*) EDITOR_CHOICE=code ;;
+        Zed*)    EDITOR_CHOICE=zed ;;
+        Helix*)  EDITOR_CHOICE=helix ;;
+        Kate*)   EDITOR_CHOICE=kate ;;
+        Emacs*)  EDITOR_CHOICE=emacs ;;
+        "Не устанавливать") EDITOR_CHOICE=none ;;
+    esac
+    APPS_CHOICES_SET=1
+}
+
+choose_apps() {
+    choose_file_manager
+    choose_editor
+    APPS_CHOICES_SET=1
+}
+
+load_app_choices() {
+    (( APPS_CHOICES_SET )) && return 0
+    local file="$SECRETS_DIR/choices.env" fm ed
+    [[ -r "$file" ]] || return 0
+    fm="$(sed -n 's/^OMEGONEL_FILE_MANAGER=//p' "$file" | head -n1)"
+    ed="$(sed -n 's/^OMEGONEL_EDITOR=//p' "$file" | head -n1)"
+    case "$fm" in
+        yazi|dolphin|nautilus|thunar|pcmanfm|none) FILE_MANAGER="$fm" ;;
+    esac
+    case "$ed" in
+        nvim|code|zed|helix|kate|emacs|none) EDITOR_CHOICE="$ed" ;;
+    esac
+}
+
 menu_settings() {
     local choice rgb shutdown plymouth chsh clean verbose
     while true; do
@@ -539,6 +736,8 @@ menu_settings() {
         clean="нет";      (( CLEAN ))         && clean="да"
         verbose="нет";    (( VERBOSE ))       && verbose="да"
         choice="$(menu_select "Настройки установки (Enter — переключить):" \
+            "Файловый менеджер: $(fm_label "$FILE_MANAGER")" \
+            "Редактор: $(ed_label "$EDITOR_CHOICE")" \
             "OpenRGB / подсветка: $rgb" \
             "Кинематографичное выключение: $shutdown" \
             "Чёрный Plymouth (вместе с выключением): $plymouth" \
@@ -547,6 +746,8 @@ menu_settings() {
             "Подробный лог команд (--verbose): $verbose" \
             "← Назад")" || return 0
         case "$choice" in
+            "Файловый менеджер:"*) choose_file_manager ;;
+            "Редактор:"*) choose_editor ;;
             "OpenRGB"*) WITH_RGB=$((!WITH_RGB)) ;;
             "Кинематографичное"*) WITH_SHUTDOWN=$((!WITH_SHUTDOWN)); (( WITH_SHUTDOWN )) || WITH_PLYMOUTH=0 ;;
             "Чёрный Plymouth"*) WITH_PLYMOUTH=$((!WITH_PLYMOUTH)); (( WITH_PLYMOUTH )) && WITH_SHUTDOWN=1 ;;
@@ -560,6 +761,7 @@ menu_settings() {
 
 main_menu() {
     local choice
+    MENU_MODE=1
     while true; do
         banner
         choice="$(menu_select "Выберите режим установки:" \
@@ -742,6 +944,8 @@ show_summary() {
     else
         printf '  %-12s %s (%s)\n' "GPU" "$(gpu_name)" "$vendor"
     fi
+    printf '  %-12s %s\n' "Файловый мен." "$(fm_label "$FILE_MANAGER")"
+    printf '  %-12s %s\n' "Редактор" "$(ed_label "$EDITOR_CHOICE")"
     printf '  %-12s %s\n' "AUR" "${aur:-нет (yay/paru не найден)}"
     printf '  %-12s %s\n' "multilib" "$(multilib_enabled && echo да || echo нет)"
     printf '  %-12s %s\n' "Репозиторий" "$REPO_DIR"
@@ -1032,6 +1236,30 @@ install_hw_packages() {
     fi
 }
 
+install_app_choices() {
+    (( DO_PACKAGES )) || return 0
+    local -a pkgs=()
+    local fm_pkgs ed_pkgs
+    fm_pkgs="$(fm_packages "$FILE_MANAGER")"
+    ed_pkgs="$(ed_packages "$EDITOR_CHOICE")"
+    # shellcheck disable=SC2206
+    [[ -n "$fm_pkgs" ]] && pkgs+=($fm_pkgs)
+    # shellcheck disable=SC2206
+    [[ -n "$ed_pkgs" ]] && pkgs+=($ed_pkgs)
+    mapfile -t pkgs < <(dedupe_words "${pkgs[@]}")
+    (( ${#pkgs[@]} )) || { info "файловый менеджер и редактор: не выбраны"; return 0; }
+
+    say "Файловый менеджер: $(fm_label "$FILE_MANAGER")"
+    say "Редактор: $(ed_label "$EDITOR_CHOICE")"
+    printf '  %s\n' "${pkgs[*]}"
+    if (( DRY_RUN )); then
+        printf '  [dry-run] %s pacman -S --needed --noconfirm %s\n' "$SUDO" "${pkgs[*]}"
+        return 0
+    fi
+    $SUDO pacman -S --needed --noconfirm "${pkgs[@]}" || \
+        warn "не все приложения установились — проверьте лог"
+}
+
 install_yay() {
     have git || { warn "Для yay нужен git"; return 1; }
     have makepkg || { warn "Для yay нужен base-devel (makepkg)"; return 1; }
@@ -1096,6 +1324,7 @@ install_packages() {
         warn "multilib не включён — 32-битные драйверы пропущены"
     fi
     install_vendor_packages
+    install_app_choices
     install_aur "$REPO_DIR/packages/rice-deps-aur.txt"
     if (( WITH_RGB )); then
         say "Подсветка (OpenRGB)"
@@ -1266,10 +1495,21 @@ copy_configs() {
     say "Конфиги → $CONFIG_HOME"
     local rc=0
     run mkdir -p "$CONFIG_HOME" "$LOCAL_BIN" "$STATE_HOME" || rc=1
-    for d in hypr waybar quickshell foot kitty rofi dunst wlogout fastfetch cava yazi nvim \
+    for d in hypr waybar quickshell foot kitty rofi dunst wlogout fastfetch cava \
              gtk-3.0 gtk-4.0 nwg-look hypr-session-restore autostart; do
         copy_dir "$d" || rc=1
     done
+    # Конфиги rice для Yazi и Neovim — только если выбраны эти приложения.
+    if [[ "$FILE_MANAGER" == yazi ]]; then
+        copy_dir "yazi" || rc=1
+    else
+        info "конфиг yazi пропущен (выбран $(fm_label "$FILE_MANAGER"))"
+    fi
+    if [[ "$EDITOR_CHOICE" == nvim ]]; then
+        copy_dir "nvim" || rc=1
+    else
+        info "конфиг nvim пропущен (выбран $(ed_label "$EDITOR_CHOICE"))"
+    fi
     for f in starship.toml mimeapps.list; do
         copy_file "$f" || rc=1
     done
@@ -1398,6 +1638,77 @@ install_wallpapers() {
             warn "сохранён текущий выбор обоев: $current"
         fi
     fi
+}
+
+lua_escape() {
+    local s="$1"
+    s="${s//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    printf '%s' "$s"
+}
+
+desktop_exists() {
+    local desktop="$1" dir
+    [[ -n "$desktop" ]] || return 1
+    for dir in /usr/share/applications "$HOME/.local/share/applications" \
+               /var/lib/flatpak/exports/share/applications; do
+        [[ -f "$dir/$desktop" ]] && return 0
+    done
+    return 1
+}
+
+apply_mime_defaults() {
+    have xdg-mime || return 0
+    local desktop
+    desktop="$(fm_desktop "$FILE_MANAGER")"
+    if desktop_exists "$desktop"; then
+        xdg-mime default "$desktop" inode/directory >/dev/null 2>&1 || true
+    fi
+    desktop="$(ed_desktop "$EDITOR_CHOICE")"
+    if desktop_exists "$desktop"; then
+        xdg-mime default "$desktop" text/plain >/dev/null 2>&1 || true
+        xdg-mime default "$desktop" application/x-zerosize >/dev/null 2>&1 || true
+    fi
+}
+
+# Записывает выбор в:
+#   ~/.config/omegonel/choices.env     — для zsh и `omegonel edit`
+#   ~/.config/hypr/choices.lua         — команды Super+E / Super+Shift+E
+#   ~/.config/mimeapps.list            — файловый менеджер/редактор по умолчанию
+write_app_choices() {
+    say "Файловый менеджер и редактор"
+    local fm_cmd ed_cmd ed_env
+    fm_cmd="$(fm_command "$FILE_MANAGER")"
+    ed_cmd="$(ed_command "$EDITOR_CHOICE")"
+    ed_env="$(ed_env_command "$EDITOR_CHOICE")"
+
+    if (( DRY_RUN )); then
+        info "[dry-run] FILE_MANAGER=$FILE_MANAGER EDITOR=$EDITOR_CHOICE"
+        return 0
+    fi
+
+    mkdir -p "$SECRETS_DIR" "$CONFIG_HOME/hypr" || return 1
+    cat >"$SECRETS_DIR/choices.env" <<EOF
+# Выбор установщика omegonel. Файл перезаписывается при установке.
+OMEGONEL_FILE_MANAGER=$FILE_MANAGER
+OMEGONEL_EDITOR=$EDITOR_CHOICE
+OMEGONEL_EDITOR_CMD=$ed_env
+EOF
+    chmod 644 "$SECRETS_DIR/choices.env"
+
+    cat >"$CONFIG_HOME/hypr/choices.lua" <<EOF
+-- Сгенерировано install.sh. Меняется в настройках установщика.
+return {
+	file_manager = "$(lua_escape "$fm_cmd")",
+	editor = "$(lua_escape "$ed_cmd")",
+	file_manager_name = "$(lua_escape "$(fm_label "$FILE_MANAGER")")",
+	editor_name = "$(lua_escape "$(ed_label "$EDITOR_CHOICE")")",
+}
+EOF
+
+    apply_mime_defaults
+    ok "файловый менеджер: $(fm_label "$FILE_MANAGER")"
+    ok "редактор: $(ed_label "$EDITOR_CHOICE")"
 }
 
 substitute_paths() {
@@ -1731,6 +2042,8 @@ show_completion() {
     printf '  Лог:     %s\n' "$LOG_FILE" >&3
     printf '  Бэкап:   %s\n' "$BACKUP_DIR" >&3
     printf '  Секреты: %s\n' "$SECRETS_FILE" >&3
+    printf '  Файлы:   %s · редактор: %s\n' \
+        "$(fm_label "$FILE_MANAGER")" "$(ed_label "$EDITOR_CHOICE")" >&3
     if (( WITH_SHUTDOWN || REFRESH_SHUTDOWN )); then
         printf '  Выключение: omegonel shutdown (перезагрузка: omegonel shutdown --reboot)\n' >&3
     fi
@@ -1778,13 +2091,17 @@ ask_reboot() {
 }
 
 do_install() {
+    load_app_choices
+    if (( MENU_MODE && ! APPS_CHOICES_SET )); then
+        choose_apps
+    fi
     local total=2 planned_packages=0
     detect_existing_shutdown
     if (( DO_PACKAGES )); then
         total=$((total + 40))
         planned_packages=1
     fi
-    total=$((total + 4 + 4 + 6 + 2 + 22 + 4 + 4 + 6 + 3 + 3 + 2 + 2))
+    total=$((total + 4 + 4 + 6 + 2 + 22 + 4 + 4 + 6 + 3 + 3 + 2 + 2 + 2))
     (( WITH_SHUTDOWN || REFRESH_SHUTDOWN )) && total=$((total + 30))
     (( WITH_RGB )) && total=$((total + 2))
 
@@ -1807,6 +2124,7 @@ do_install() {
     progress_step "Резервная копия" 6 make_backup
     progress_step "Секреты" 2 write_secrets
     progress_step "Конфиги" 22 copy_configs
+    progress_step "Файловый менеджер и редактор" 2 write_app_choices
     progress_step "Оболочка входа" 4 set_default_shell
     progress_step "Обои" 4 install_wallpapers
     progress_step "Подстановка путей" 6 substitute_paths
@@ -1827,7 +2145,8 @@ do_install() {
 }
 
 do_update() {
-    local total=$((3 + 5 + 8 + 2 + 4 + 35 + 5 + 6 + 12 + 6 + 10 + 3 + 5))
+    load_app_choices
+    local total=$((3 + 5 + 8 + 2 + 4 + 35 + 2 + 5 + 6 + 12 + 6 + 10 + 3 + 5))
     detect_existing_shutdown
     (( WITH_SHUTDOWN || REFRESH_SHUTDOWN )) && total=$((total + 30))
     (( WITH_RGB )) && total=$((total + 2))
@@ -1838,6 +2157,7 @@ do_update() {
     progress_step "Адаптация под железо" 4 configure_hardware
     progress_step "Секреты" 2 write_secrets
     progress_step "Конфиги" 35 copy_configs
+    progress_step "Файловый менеджер и редактор" 2 write_app_choices
     progress_step "Оболочка входа" 5 set_default_shell
     progress_step "Обои" 6 install_wallpapers
     progress_step "Подстановка путей" 12 substitute_paths
@@ -1924,7 +2244,7 @@ elif (( UI_TTY )); then
     banner
 fi
 
-log_line "selected: mode=$MODE packages=$DO_PACKAGES assume_yes=$ASSUME_YES dry_run=$DRY_RUN rgb=$WITH_RGB shutdown=$WITH_SHUTDOWN plymouth=$WITH_PLYMOUTH no_chsh=$NO_CHSH no_hw=$NO_HW clean=$CLEAN verbose=$VERBOSE"
+log_line "selected: mode=$MODE packages=$DO_PACKAGES assume_yes=$ASSUME_YES dry_run=$DRY_RUN rgb=$WITH_RGB shutdown=$WITH_SHUTDOWN plymouth=$WITH_PLYMOUTH no_chsh=$NO_CHSH no_hw=$NO_HW fm=$FILE_MANAGER editor=$EDITOR_CHOICE clean=$CLEAN verbose=$VERBOSE"
 
 setup_sudo
 
