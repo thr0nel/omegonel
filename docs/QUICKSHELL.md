@@ -5,7 +5,7 @@ Quickshell отвечает за панели и оверлеи, которые 
 
 | Конфиг | Запуск | Что делает |
 |---|---|---|
-| `desktop` | `qs -n -d -c desktop` | уведомления и история, OSD громкости, календарь, центр управления, таблетки нагрузки и раскладки |
+| `desktop` | `qs -n -d -c desktop` | уведомления и история, OSD громкости, календарь, центр управления, таблетки нагрузки и раскладки, субтитры музыки |
 | `hyprquickpaper` | `quickshell -n -c hyprquickpaper` | выбор обоев (картинки и видео) |
 
 `desktop` — единый процесс: все компоненты лежат в подкаталогах и
@@ -22,7 +22,8 @@ Quickshell отвечает за панели и оверлеи, которые 
 ├── calendarpopup/       # календарь по клику на часы
 ├── controlcenter/       # сеть, яркость, вывод звука и питание
 ├── sysinfooverlay/      # раскрытая таблетка нагрузки поверх фуллскрина
-└── langoverlay/         # таблетка eng/rus поверх фуллскрина
+├── langoverlay/         # таблетка eng/rus поверх фуллскрина
+└── musiclyrics/         # компактные субтитры трека + live-распознавание
 ```
 
 Автозапуск — в `config/hypr/hyprland.lua`:
@@ -104,6 +105,35 @@ qs ipc -c desktop call calendar prev
 подставляет существующую папку (`~/Pictures/Wallpapers`,
 `~/SSD/DownloadsStorage/Wallpapers` и т.п.), если она есть.
 
+## Субтитры музыки
+
+`musiclyrics/` — компактная плашка снизу, по размерам и стилю как таблетки
+Waybar (28 px, радиус 99, JetBrainsMono 12 px). Вызов:
+
+```bash
+# Super + <  (на ISO-клавишах — Super + less)
+qs ipc -c desktop call lyrics toggle
+qs ipc -c desktop call lyrics open
+qs ipc -c desktop call lyrics hide
+qs ipc -c desktop call lyrics refresh
+```
+
+* трек и позиция — из MPRIS (Яндекс Музыка в Firefox или любой плеер);
+* текст — `fetch_lyrics.py` → LRCLIB, кэш в `~/.cache/qs-music-lyrics`;
+* плашка показывает текущую строку и тонкий прогресс трека;
+* цвета — `musiclyrics/Theme.qml`, генерируется `theme.py` из той же пары
+  акцентов `colors.mpris`, что у таблетки плеера Waybar, и меняется вместе
+  с обоями;
+* если синхронизированного текста нет (или LRCLIB недоступен), запускается
+  `live_words.py`: `pw-record` слушает monitor текущего sink, `whisper-cli`
+  распознаёт окна по 3–5 секунд (`base-q5_1`, 4 потока). Работает только
+  пока плашка открыта, при скрытии процесс завершается.
+
+Модель ставится установщиком в
+`~/.local/share/qs-music-lyrics/models/ggml-base-q5_1.bin`; сам бинарник —
+из пакета `whisper-cpp`. Если модель удалить, плашка продолжит показывать
+тексты LRCLIB, а для треков без текста напишет «текст не найден».
+
 ## Отладка
 
 ```bash
@@ -118,6 +148,7 @@ qs list
 qs ipc -c desktop call notifications count
 qs ipc -c desktop call calendar toggle
 qs ipc -c desktop call control toggle
+qs ipc -c desktop call lyrics toggle
 ```
 
 ## Центр управления (`controlcenter`)

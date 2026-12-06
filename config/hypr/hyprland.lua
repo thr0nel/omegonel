@@ -85,7 +85,7 @@ hl.on("hyprland.start", function()
 	-- иконки приложений на индикаторах рабочих столов waybar
 	hl.exec_cmd(home .. "/.config/waybar/scripts/workspace_apps.py")
 	-- все панели Quickshell одним процессом: уведомления и история,
-	-- громкость, календарь, таблетки нагрузки и раскладки
+	-- громкость, календарь, таблетки нагрузки и раскладки, субтитры музыки
 	hl.exec_cmd("env QS_NO_RELOAD_POPUP=1 qs -n -d -c desktop")
 	hl.exec_cmd("command -v nm-applet >/dev/null && nm-applet")
 	hl.exec_cmd("command -v wl-paste >/dev/null && wl-paste --type text --watch cliphist store")
@@ -363,6 +363,12 @@ end)
 -- Музыка: Mod + M — свернуть/развернуть специальный стол music
 hl.bind(mainMod .. " + M", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hypr/scripts/toggle_music.sh"))
 
+-- Музыка: Mod + < — субтитры текущего трека (LRCLIB, при отсутствии текста —
+-- live-распознавание слов). SHIFT + comma — это < на US-раскладке; отдельный
+-- бинд less — для клавиш, где < стоит без Shift (ISO-клавиатуры).
+hl.bind(mainMod .. " + SHIFT + comma", hl.dsp.exec_cmd("qs ipc -c desktop call lyrics toggle"))
+hl.bind(mainMod .. " + less", hl.dsp.exec_cmd("qs ipc -c desktop call lyrics toggle"))
+
 -- Waybar: вкл/выкл, таблетка нагрузки, домашняя кнопка
 hl.bind(
 	mainMod .. " + SHIFT + W",
@@ -425,6 +431,12 @@ hl.layer_rule({
 hl.layer_rule({
 	match = { namespace = "sysinfo-overlay" },
 	blur = true,
+})
+
+-- Субтитры музыки: компактная таблетка снизу, как у Waybar
+hl.layer_rule({
+	match = { namespace = "music-lyrics" },
+	order = -50,
 })
 
 -- Таблетка раскладки живёт на том же слое overlay, что и нагрузка.

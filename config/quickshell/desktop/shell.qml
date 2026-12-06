@@ -10,6 +10,7 @@ import "sysinfooverlay"
 import "langoverlay"
 import "notificationpanel"
 import "controlcenter"
+import "musiclyrics"
 
 Scope {
     VolumeOsd {}
@@ -18,4 +19,5 @@ Scope {
     LangOverlay {}
     NotificationPanel {}
     ControlCenter {}
+    MusicLyrics {}
 }

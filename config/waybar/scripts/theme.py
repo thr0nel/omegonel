@@ -13,6 +13,7 @@
     ~/.config/quickshell/desktop/notificationpanel/Theme.qml — цвета панели уведомлений
     ~/.config/quickshell/desktop/sysinfooverlay/Theme.qml — цвета раскрытой таблетки нагрузки
     ~/.config/quickshell/desktop/langoverlay/Theme.qml — цвета таблетки раскладки поверх фуллскрина
+    ~/.config/quickshell/desktop/musiclyrics/Theme.qml — цвета плашки субтитров
 
 Если в theme.jsonc включён режим "wallpaper": { "enabled": true },
 палитры всех приложений вычисляются из текущих обоев.
@@ -59,6 +60,7 @@ DUNST_DROPIN = Path.home() / ".config/dunst/dunstrc.d/99-theming.conf"
 QML_THEME = Path.home() / ".config/quickshell/desktop/notificationpanel/Theme.qml"
 QS_SYSINFO_THEME = Path.home() / ".config/quickshell/desktop/sysinfooverlay/Theme.qml"
 QS_LANG_THEME = Path.home() / ".config/quickshell/desktop/langoverlay/Theme.qml"
+QS_LYRICS_THEME = Path.home() / ".config/quickshell/desktop/musiclyrics/Theme.qml"
 STATE_FILE = Path.home() / ".cache/quickshell/hyprquickpaper/last_wallpaper"
 
 STARSHIP_BEGIN = "# >>> theming (managed by ~/.config/waybar/scripts/theme.py) >>>"
@@ -1131,6 +1133,49 @@ def update_lang_overlay_theme(colors: dict) -> bool:
     return True
 
 
+def render_lyrics_theme(colors: dict) -> str:
+    """QML-файл с цветами компактной плашки субтитров.
+
+    Плашка повторяет таблетку плеера Waybar: фон — основной акцент обоев,
+    текст — контрастный к нему. Второй акцент — для индикатора live-распознавания.
+    """
+    mpris = colors.get("mpris", {}) or {}
+    bg = qml_color(mpris.get("bg"), "#ffe0e0e0")
+    fg = qml_color(mpris.get("fg"), "#ff141414")
+    live = qml_color(mpris.get("expanded_bg"), "#ffb4befe")
+    live_fg = qml_color(mpris.get("expanded_fg"), "#ff1b1b2b")
+
+    def with_alpha(color: str, alpha: str) -> str:
+        return f"#{alpha}{color[-6:]}"
+
+    return "\n".join([
+        "// Сгенерировано ~/.config/waybar/scripts/theme.py — не редактировать вручную.",
+        "// Цвета плашки субтитров: та же таблетка плеера, что в Waybar",
+        "// (Waybar → theme.jsonc → colors.mpris, акценты из текущих обоев).",
+        "import QtQuick",
+        "",
+        "QtObject {",
+        f'    readonly property color bg: "{bg}"',
+        f'    readonly property color fg: "{fg}"',
+        f'    readonly property color muted: "{with_alpha(fg, "66")}"',
+        f'    readonly property color dim: "{with_alpha(fg, "40")}"',
+        f'    readonly property color track: "{with_alpha(fg, "26")}"',
+        f'    readonly property color live: "{live}"',
+        f'    readonly property color liveFg: "{live_fg}"',
+        "}",
+        "",
+    ])
+
+
+def update_lyrics_theme(colors: dict) -> bool:
+    """Пишет Theme.qml для плашки субтитров."""
+    text = render_lyrics_theme(colors)
+    QS_LYRICS_THEME.parent.mkdir(parents=True, exist_ok=True)
+    if not QS_LYRICS_THEME.exists() or QS_LYRICS_THEME.read_text(encoding="utf-8") != text:
+        QS_LYRICS_THEME.write_text(text, encoding="utf-8")
+    return True
+
+
 # --------------------------------------------------------------------------
 # Fastfetch
 # --------------------------------------------------------------------------
@@ -1432,6 +1477,7 @@ def main() -> int:
         update_qml_theme(cfg, accents)
         update_sysinfo_overlay_theme(overlay_colors)
         update_lang_overlay_theme(overlay_colors)
+        update_lyrics_theme(overlay_colors)
     except OSError as exc:
         print(f"не удалось записать тему: {exc}", file=sys.stderr)
         return 1
@@ -1452,6 +1498,7 @@ def main() -> int:
     print(f"обновлён {QML_THEME}", file=sys.stderr)
     print(f"обновлён {QS_SYSINFO_THEME}", file=sys.stderr)
     print(f"обновлён {QS_LANG_THEME}", file=sys.stderr)
+    print(f"обновлён {QS_LYRICS_THEME}", file=sys.stderr)
     if args.reload:
         reload_waybar()
         print("Waybar перезагружен", file=sys.stderr)

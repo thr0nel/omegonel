@@ -19,6 +19,7 @@
 | `quickshell/desktop/notificationpanel/Theme.qml` | цвета панели уведомлений |
 | `quickshell/desktop/sysinfooverlay/Theme.qml` | цвета раскрытой таблетки нагрузки |
 | `quickshell/desktop/langoverlay/Theme.qml` | цвета таблетки раскладки |
+| `quickshell/desktop/musiclyrics/Theme.qml` | цвета плашки субтитров |
 
 Поэтому менять палитру нужно **только в `theme.jsonc`**, а не в
 сгенерированных файлах: при следующем `theme.py --reload` они перезапишутся.

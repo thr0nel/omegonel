@@ -1786,6 +1786,18 @@ run_theme() {
     fi
 }
 
+run_lyrics_asr() {
+    local setup="$CONFIG_HOME/quickshell/desktop/musiclyrics/setup_asr.sh"
+    [[ -f "$setup" ]] || return 0
+    (( DRY_RUN )) && { info "[dry-run] setup_asr.sh"; return 0; }
+    say "Live-субтитры"
+    if bash "$setup" --quiet; then
+        ok "модель live-распознавания готова"
+    else
+        warn "live-субтитры недоступны: нет whisper-cli или модели (не критично)"
+    fi
+}
+
 reload_session() {
     (( DRY_RUN )) && return 0
     if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] && have hyprctl; then
@@ -2101,7 +2113,7 @@ do_install() {
         total=$((total + 40))
         planned_packages=1
     fi
-    total=$((total + 4 + 4 + 6 + 2 + 22 + 4 + 4 + 6 + 3 + 3 + 2 + 2 + 2))
+    total=$((total + 4 + 4 + 6 + 2 + 22 + 4 + 4 + 6 + 3 + 3 + 2 + 2 + 2 + 2))
     (( WITH_SHUTDOWN || REFRESH_SHUTDOWN )) && total=$((total + 30))
     (( WITH_RGB )) && total=$((total + 2))
 
@@ -2130,6 +2142,7 @@ do_install() {
     progress_step "Подстановка путей" 6 substitute_paths
     progress_step "Мониторы" 3 generate_monitors
     progress_step "Тема" 3 run_theme
+    progress_step "Live-субтитры" 2 run_lyrics_asr
     progress_step "Команды" 2 install_command_stub
     if (( WITH_SHUTDOWN || REFRESH_SHUTDOWN )); then
         progress_step "Выключение (root)" 30 install_shutdown_root
@@ -2146,7 +2159,7 @@ do_install() {
 
 do_update() {
     load_app_choices
-    local total=$((3 + 5 + 8 + 2 + 4 + 35 + 2 + 5 + 6 + 12 + 6 + 10 + 3 + 5))
+    local total=$((3 + 5 + 8 + 2 + 4 + 35 + 2 + 5 + 6 + 12 + 6 + 10 + 3 + 5 + 2))
     detect_existing_shutdown
     (( WITH_SHUTDOWN || REFRESH_SHUTDOWN )) && total=$((total + 30))
     (( WITH_RGB )) && total=$((total + 2))
@@ -2163,6 +2176,7 @@ do_update() {
     progress_step "Подстановка путей" 12 substitute_paths
     progress_step "Мониторы" 6 generate_monitors
     progress_step "Тема" 10 run_theme
+    progress_step "Live-субтитры" 2 run_lyrics_asr
     progress_step "Команды" 3 install_command_stub
     if (( WITH_SHUTDOWN || REFRESH_SHUTDOWN )); then
         progress_step "Выключение (root)" 30 install_shutdown_root
