@@ -111,7 +111,7 @@ qs ipc -c desktop call calendar prev
 Waybar (28 px, радиус 99, JetBrainsMono 12 px). Вызов:
 
 ```bash
-# Super + <  (на ISO-клавишах — Super + less)
+# Super + S
 qs ipc -c desktop call lyrics toggle
 qs ipc -c desktop call lyrics open
 qs ipc -c desktop call lyrics hide

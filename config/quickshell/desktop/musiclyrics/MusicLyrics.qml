@@ -1,6 +1,6 @@
 // Компактная плашка субтитров в стиле таблеток Waybar.
 //
-// Вызов: Super + <  (см. ~/.config/hypr/hyprland.lua)
+// Вызов: Super + S  (см. ~/.config/hypr/hyprland.lua)
 //   qs ipc -c desktop call lyrics toggle
 //   qs ipc -c desktop call lyrics open
 //   qs ipc -c desktop call lyrics hide

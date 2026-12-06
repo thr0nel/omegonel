@@ -24,7 +24,7 @@
 | `XF86TouchpadToggle` | тачпад вкл/выкл | `touchpad-toggle` |
 | `XF86AudioMicMute` | mute микрофона | `wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle` |
 | `Super + W` | выбрать обои | `quickshell -n -c hyprquickpaper` |
-| `Super + <` | субтитры текущего трека (на ISO-клавишах — `Super + less`) | `qs ipc -c desktop call lyrics toggle` |
+| `Super + S` | субтитры текущего трека | `qs ipc -c desktop call lyrics toggle` |
 
 ## Рабочие столы
 
@@ -50,7 +50,7 @@
 за это отвечает `decoration.blur.special = true` в `hyprland.lua`. Опция
 помечена в Hyprland как «expensive»: размывается весь фон под спец. столом.
 
-`Super + <` выдвигает снизу компактную плашку субтитров текущего трека:
+`Super + S` выдвигает снизу компактную плашку субтитров текущего трека:
 текст из LRCLIB, а если его нет — live-распознавание слов через
 `whisper.cpp` (подробности в [`QUICKSHELL.md`](QUICKSHELL.md)).
 

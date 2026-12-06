@@ -363,11 +363,9 @@ end)
 -- Музыка: Mod + M — свернуть/развернуть специальный стол music
 hl.bind(mainMod .. " + M", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hypr/scripts/toggle_music.sh"))
 
--- Музыка: Mod + < — субтитры текущего трека (LRCLIB, при отсутствии текста —
--- live-распознавание слов). SHIFT + comma — это < на US-раскладке; отдельный
--- бинд less — для клавиш, где < стоит без Shift (ISO-клавиатуры).
-hl.bind(mainMod .. " + SHIFT + comma", hl.dsp.exec_cmd("qs ipc -c desktop call lyrics toggle"))
-hl.bind(mainMod .. " + less", hl.dsp.exec_cmd("qs ipc -c desktop call lyrics toggle"))
+-- Музыка: Mod + S — субтитры текущего трека (LRCLIB; если текста нет —
+-- live-распознавание слов).
+hl.bind(mainMod .. " + S", hl.dsp.exec_cmd("qs ipc -c desktop call lyrics toggle"))
 
 -- Waybar: вкл/выкл, таблетка нагрузки, домашняя кнопка
 hl.bind(
