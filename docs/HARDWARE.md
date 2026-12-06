@@ -87,6 +87,10 @@ options nvidia_drm modeset=1
 * `supergfxctl` (AUR) — переключение iGPU/dGPU на гибридных моделях;
 * включаются `asusd.service` и `supergfxd.service`.
 
+В Waybar на ноутбуке появляется таблетка режима: **тихий / баланс /
+производительный**. ЛКМ открывает меню, ПКМ и колесо переключают по кругу.
+На десктопе таблетка скрыта.
+
 ```bash
 omegonel power status          # platform_profile + power-profiles-daemon
 omegonel power performance     # quiet | balanced | performance

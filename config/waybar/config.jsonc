@@ -12,8 +12,8 @@
 
     "modules-left": ["custom/sysinfo", "custom/clock", "custom/lang"],
     "modules-center": ["custom/notifications", "ext/workspaces", "custom/audio_toggle"],
-    // custom/battery сам скрывается на десктопе (class=empty).
-    "modules-right": ["custom/mpris", "custom/battery", "pulseaudio", "custom/control"],
+    // custom/power и custom/battery сами скрываются на десктопе (class=empty).
+    "modules-right": ["custom/mpris", "custom/power", "custom/battery", "pulseaudio", "custom/control"],
 
     "custom/sysinfo": {
         "exec": "~/.config/waybar/scripts/sysinfo.sh",
@@ -83,6 +83,22 @@
         "on-click-right": "playerctl play-pause",
         "on-scroll-up": "playerctl next",
         "on-scroll-down": "playerctl previous"
+    },
+
+    // Режим производительности ноутбука: тихий / баланс / производительный.
+    // Источник — power-profiles-daemon (D-Bus, без sudo); на десктопе скрыт.
+    "custom/power": {
+        "exec": "~/.config/waybar/scripts/power_profile.sh",
+        "return-type": "json",
+        "interval": 5,
+        "signal": 7,
+        "format": "{}",
+        "tooltip": true,
+        "hide-empty-text": true,
+        "on-click": "~/.config/waybar/scripts/power_profile.sh menu",
+        "on-click-right": "~/.config/waybar/scripts/power_profile.sh cycle",
+        "on-scroll-up": "~/.config/waybar/scripts/power_profile.sh cycle",
+        "on-scroll-down": "~/.config/waybar/scripts/power_profile.sh prev"
     },
 
     // Батарея ноутбука: заряд, зарядка, время до разряда.

@@ -112,8 +112,8 @@ omegonel path | edit       # репозиторий
   `sysinfo_overlay.sh`, `gpu-common.sh`, `gpu_usage.sh`, `lang.py`,
   `network.sh`, `network_items.py`, `network_action.sh`, `audio_devices.py`,
   `audio_action.sh`, `clock_pill.py`, `notifications.sh`,
-  `mpris*.sh`, `theme.py`, `theme_wallpaper_toggle.sh`, `toggle-gammastep`,
-  `workspace_apps.py`;
+  `mpris*.sh`, `power_profile.sh`, `battery.sh`, `theme.py`,
+  `theme_wallpaper_toggle.sh`, `toggle-gammastep`, `workspace_apps.py`;
 * `config/quickshell/hyprquickpaper/` — `cache.sh`, `commands.sh`,
   `restore.sh`;
 * `scripts/` — обслуживание репозитория: `backup.sh`, `diff.sh`, `doctor.sh`,
