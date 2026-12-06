@@ -42,6 +42,7 @@ if [[ -f "$model" ]] && (( $(stat -c%s "$model" 2>/dev/null || echo 0) > 3000000
 fi
 
 urls=(
+    "https://github.com/thr0nel/omegonel/releases/download/asr-model-base-q5_1/ggml-base-q5_1.bin"
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin"
     "https://github.com/LeanBitLab/leantype-whisper-models/releases/download/v1.0.0/leantype-whisper-base-q5_1.bin"
 )
