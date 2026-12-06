@@ -100,8 +100,10 @@ Scope {
 
     // Live-распознавание слов, когда текста нет.
     property string liveText: ""
-    property bool liveActive: false
+    property bool liveNoWords: false
     property bool liveError: false
+    property bool asrFailed: false
+    property bool asrRunning: false
 
     // ------------------------------------------------------------------
     // Время
@@ -149,11 +151,17 @@ Scope {
         return root.lines[root.currentIndex][1] || ""
     }
 
-    readonly property bool wantAsr: window.showing
-        && root.asrAllowed
+    // Процесс live-распознавания живёт всё время, пока играет трек без
+    // текста: он только слушает и держит последние 5 секунд в памяти.
+    // Когда плашка открыта, QML отправляет ему start — первая фраза
+    // появляется почти сразу, без ожидания заполнения буфера.
+    readonly property bool asrProcessWanted: root.asrAllowed
+        && !root.asrFailed
         && (root.state === "empty" || root.state === "error")
         && root.validTrack
         && root.player && root.player.isPlaying
+
+    readonly property bool wantAsr: window.showing && root.asrProcessWanted
 
     // ------------------------------------------------------------------
     // Текст в таблетке
@@ -172,6 +180,8 @@ Scope {
                 return "♪  текста для этой песни нет"
             if (root.liveText)
                 return "●  " + root.liveText
+            if (root.liveNoWords)
+                return "●  не слышно слов"
             return "●  слушаю…"
         }
         return "♪  нет трека"
@@ -230,6 +240,8 @@ Scope {
         root.state = root.validTrack ? "loading" : "idle"
         root.liveText = ""
         root.liveError = false
+        root.liveNoWords = false
+        root.asrFailed = false
     }
 
     function fetchLyrics() {
@@ -299,18 +311,39 @@ Scope {
     // ------------------------------------------------------------------
     // Live-распознавание
     // ------------------------------------------------------------------
+    function ensureAsr() {
+        if (root.asrProcessWanted && !root.asrFailed && !root.asrRunning)
+            root.asrRunning = true
+    }
+
+    onAsrProcessWantedChanged: {
+        if (root.asrProcessWanted)
+            root.ensureAsr()
+        else
+            root.asrRunning = false
+    }
+
     onWantAsrChanged: {
         if (root.wantAsr) {
+            root.asrFailed = false
+            root.ensureAsr()
             root.liveText = ""
             root.liveError = false
-            asrDelay.restart()
+            root.liveNoWords = false
+            noWordsTimer.restart()
+            if (asrProcess.running)
+                asrProcess.write("start\n")
         } else {
-            asrDelay.stop()
-            root.liveActive = false
+            noWordsTimer.stop()
             root.liveText = ""
             root.liveError = false
+            root.liveNoWords = false
+            if (asrProcess.running)
+                asrProcess.write("stop\n")
         }
     }
+
+    Component.onCompleted: root.ensureAsr()
 
     function handleAsrLine(line) {
         let data = null
@@ -322,28 +355,32 @@ Scope {
         if (data.status === "text" && data.text) {
             root.liveText = data.text
             root.liveError = false
+            root.liveNoWords = false
         } else if (data.status === "error") {
             root.liveError = true
-            root.liveActive = false
+            root.asrFailed = true
         }
     }
 
     Timer {
-        id: asrDelay
+        id: noWordsTimer
 
-        interval: 900
+        interval: 20000
         repeat: false
         onTriggered: {
-            if (root.wantAsr)
-                root.liveActive = true
+            if (root.wantAsr && !root.liveText)
+                root.liveNoWords = true
         }
     }
 
     Process {
         id: asrProcess
 
-        running: root.liveActive
-        command: ["python3", root.liveWords]
+        // Процесс держит последние секунды звука в памяти, даже когда плашка
+        // скрыта; распознавание включается командой start по stdin.
+        running: root.asrRunning
+        command: ["python3", root.liveWords, "--standby"]
+        stdinEnabled: true
 
         stdout: SplitParser {
             onRead: function(line) {
@@ -353,10 +390,15 @@ Scope {
 
         stderr: StdioCollector {}
 
+        onStarted: asrProcess.write(root.wantAsr ? "start\n" : "stop\n")
+
         onExited: function(exitCode, exitStatus) {
-            root.liveActive = false
-            if (exitCode !== 0 && root.wantAsr)
-                root.liveError = true
+            root.asrRunning = false
+            if (root.asrProcessWanted) {
+                root.asrFailed = true
+                if (root.wantAsr)
+                    root.liveError = true
+            }
         }
     }
 
@@ -550,5 +592,11 @@ Scope {
         function status(): string { return root.state }
         function text(): string { return root.pillText }
         function asrEnabled(): bool { return root.asrAllowed }
+        function asrDebug(): string {
+            return "wanted=" + root.asrProcessWanted
+                + " running=" + root.asrRunning
+                + " failed=" + root.asrFailed
+                + " liveErr=" + root.liveError
+        }
     }
 }

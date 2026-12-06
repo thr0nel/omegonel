@@ -7,9 +7,10 @@
     {"status": "text", "text": "..."}     — очередная фраза
     {"status": "error", "message": "..."} — не удалось запустить
 
-Слушает monitor текущего аудиовыхода (то, что играет в колонках), режет
-звук на окна и распознаёт их whisper.cpp (модель base-q5_1, 4 потока).
-Запускается только на время показа плашки, если LRCLIB не нашёл текст.
+Слушает monitor текущего аудиовыхода (parec), держит последние секунды
+звука в памяти и распознаёт их whisper.cpp (base-q5_1, 6 потоков), когда
+плашка открыта. Процесс живёт, пока играет трек без текста: пока плашка
+скрыта, он только записывает и не тратит CPU на распознавание.
 """
 
 from __future__ import annotations
@@ -117,7 +118,7 @@ def default_monitor() -> str | None:
 
 
 class Recorder(threading.Thread):
-    """Читает сырой PCM из pw-record в кольцевой буфер."""
+    """Читает сырой PCM из parec в кольцевой буфер."""
 
     def __init__(self, target: str, keep_seconds: float) -> None:
         super().__init__(daemon=True)
@@ -131,17 +132,16 @@ class Recorder(threading.Thread):
 
     def start(self) -> None:  # type: ignore[override]
         command = [
-            "pw-record",
-            "--target",
+            "parec",
+            "--device",
             self.target,
             "--rate",
             str(RATE),
             "--channels",
             "1",
             "--format",
-            "s16",
+            "s16le",
             "--raw",
-            "-",
         ]
         self.process = subprocess.Popen(
             command,
@@ -167,7 +167,7 @@ class Recorder(threading.Thread):
 
         if not self.stop_event.is_set():
             error = self.process.stderr.read().decode("utf-8", "replace").strip()
-            self.error = error or "pw-record завершился"
+            self.error = error or "parec завершился"
 
     def snapshot(self, seconds: float) -> bytes:
         size = int(seconds * RATE) * BYTES_PER_SAMPLE
@@ -276,6 +276,25 @@ def handle_signal(signum, frame) -> None:  # noqa: ARG001
     _running = False
 
 
+def stdin_control(active: threading.Event, reset: threading.Event) -> None:
+    """Команды от Quickshell: start/stop/reset/quit (по строке)."""
+    global _running
+    try:
+        for line in sys.stdin:
+            command = line.strip().lower()
+            if command in ("start", "on", "1"):
+                active.set()
+            elif command in ("stop", "off", "0"):
+                active.clear()
+            elif command == "reset":
+                reset.set()
+            elif command in ("quit", "exit", "q"):
+                break
+    except (OSError, ValueError):
+        pass
+    _running = False
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -283,10 +302,19 @@ def parse_args() -> argparse.Namespace:
         default=os.environ.get("QS_LYRICS_ASR_MODEL", str(DEFAULT_MODEL)),
     )
     parser.add_argument("--language", default="auto")
-    parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--threads", type=int, default=6)
     parser.add_argument("--window", type=float, default=5.0)
     parser.add_argument("--step", type=float, default=3.0)
-    parser.add_argument("--first-window", type=float, default=3.5)
+    parser.add_argument(
+        "--target",
+        default=None,
+        help="monitor sink для записи (по умолчанию — текущий sink)",
+    )
+    parser.add_argument(
+        "--standby",
+        action="store_true",
+        help="сразу только записывать; распознавание включается командой start",
+    )
     return parser.parse_args()
 
 
@@ -302,19 +330,19 @@ def main() -> int:
     if whisper is None:
         emit({"status": "error", "message": "не найден whisper-cli — установите whisper-cpp"})
         return 1
-    if not Path(shutil.which("pw-record") or "").is_file():
-        emit({"status": "error", "message": "не найден pw-record — установите pipewire"})
+    if not Path(shutil.which("parec") or "").is_file():
+        emit({"status": "error", "message": "не найден parec — установите libpulse/pipewire-pulse"})
         return 1
     if not model.is_file():
         emit({"status": "error", "message": f"не найдена модель {model.name}"})
         return 1
 
-    target = default_monitor()
+    target = args.target or default_monitor()
     if not target:
         emit({"status": "error", "message": "не найден monitor аудиовыхода"})
         return 1
 
-    recorder = Recorder(target, keep_seconds=max(args.window, args.first_window) + 2.0)
+    recorder = Recorder(target, keep_seconds=args.window + 2.0)
     try:
         recorder.start()
     except OSError as error:
@@ -324,31 +352,74 @@ def main() -> int:
     time.sleep(0.4)
     if recorder.error or (recorder.process is not None and recorder.process.poll() is not None):
         recorder.stop()
-        emit({"status": "error", "message": recorder.error or "pw-record не запустился"})
+        emit({"status": "error", "message": recorder.error or "parec не запустился"})
         return 1
 
     emit({"status": "listening"})
     temp_dir = Path(tempfile.mkdtemp(prefix="qs-lyrics-asr-"))
     wav_path = temp_dir / "chunk.wav"
     last_key = ""
-    first = True
+
+    active = threading.Event()
+    reset_requested = threading.Event()
+    if not args.standby:
+        active.set()
+    else:
+        threading.Thread(
+            target=stdin_control,
+            args=(active, reset_requested),
+            daemon=True,
+        ).start()
 
     try:
-        next_at = time.monotonic() + args.first_window
+        next_at = time.monotonic()
+        next_target_check = time.monotonic() + 5.0
+        was_active = False
         while _running:
             now = time.monotonic()
+
+            # Пользователь мог переключить наушники/колонки — переезжаем на
+            # monitor нового default sink, не перезапуская весь процесс.
+            if not args.target and now >= next_target_check:
+                next_target_check = now + 5.0
+                current_target = default_monitor()
+                if current_target and current_target != recorder.target:
+                    recorder.stop()
+                    recorder = Recorder(current_target, keep_seconds=args.window + 2.0)
+                    try:
+                        recorder.start()
+                    except OSError as error:
+                        emit({"status": "error", "message": str(error)})
+                        return 1
+                    time.sleep(0.3)
+                    last_key = ""
+
+            if reset_requested.is_set():
+                reset_requested.clear()
+                with recorder.lock:
+                    recorder.buffer.clear()
+                last_key = ""
+
+            if not active.is_set():
+                was_active = False
+                next_at = time.monotonic()
+                time.sleep(0.1)
+                continue
+
+            if not was_active:
+                was_active = True
+                next_at = time.monotonic()
+                last_key = ""
+
             if now < next_at:
-                time.sleep(min(0.2, next_at - now))
+                time.sleep(min(0.15, next_at - now))
                 continue
 
             if recorder.error:
                 emit({"status": "error", "message": recorder.error})
                 return 1
 
-            window = args.first_window if first else args.window
-            audio = recorder.snapshot(window)
-            first = False
-
+            audio = recorder.snapshot(args.window)
             if len(audio) >= int(1.5 * RATE) * BYTES_PER_SAMPLE and rms_level(audio) >= MIN_RMS:
                 write_wav(wav_path, audio)
                 try:
