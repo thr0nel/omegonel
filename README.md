@@ -70,6 +70,7 @@ cd ~/storage/omegonel
 ./install.sh --with-runecast # RuneCast: руны на рабочем столе + автозапуск
 ./install.sh --with-shutdown # плавное выключение + тихий boot
 ./install.sh --with-plymouth # чёрный экран загрузки (Plymouth)
+./install.sh --no-lyrics-asr # без модели live-субтитров (≈57 МБ)
 ./install.sh --no-hw         # не трогать udev/группы/сервисы оборудования
 ./install.sh --file-manager=dolphin  # yazi|dolphin|nautilus|thunar|pcmanfm|none
 ./install.sh --editor=code           # nvim|code|zed|helix|kate|emacs|none
@@ -334,6 +335,11 @@ omegonel path | edit            # репозиторий
 с ней. Модель (~57 МБ) установщик скачивает в
 `~/.local/share/qs-music-lyrics/models`, `whisper-cli` ставится пакетом
 `whisper-cpp`.
+
+При установке можно отказаться от модели (флаг `--no-lyrics-asr` или пункт
+в настройках). Тогда live-распознавание выключается
+(`OMEGONEL_LYRICS_ASR=0` в `~/.config/omegonel/choices.env`), а при
+отсутствии текста плашка пишет «текста для этой песни нет».
 
 Управление:
 

@@ -25,8 +25,10 @@ Scope {
     Theme { id: theme }
 
     readonly property string home: Quickshell.env("HOME")
-    readonly property string fetcher: home + "/.config/quickshell/desktop/musiclyrics/fetch_lyrics.py"
-    readonly property string liveWords: home + "/.config/quickshell/desktop/musiclyrics/live_words.py"
+    readonly property string configHome: Quickshell.env("XDG_CONFIG_HOME") || (home + "/.config")
+    readonly property string configDir: configHome + "/quickshell/desktop/musiclyrics"
+    readonly property string fetcher: configDir + "/fetch_lyrics.py"
+    readonly property string liveWords: configDir + "/live_words.py"
 
     // ------------------------------------------------------------------
     // Активный плеер: играющий, иначе первый доступный.
@@ -64,6 +66,27 @@ Scope {
           + root.player.trackTitle + "\u001f"
           + Math.round(root.player.length || 0)
         : ""
+
+    // Установщик пишет сюда OMEGONEL_LYRICS_ASR=0, если модель live-распознавания
+    // не устанавливалась. Без файла живое распознавание считаем разрешённым.
+    property string asrChoice: ""
+    readonly property bool asrAllowed: root.asrChoice !== "0"
+
+    FileView {
+        id: choicesFile
+
+        path: root.configHome + "/omegonel/choices.env"
+        watchChanges: true
+        printErrors: false
+
+        onFileChanged: reload()
+        onTextChanged: root.readAsrChoice()
+    }
+
+    function readAsrChoice() {
+        const match = /^OMEGONEL_LYRICS_ASR=(0|1)$/m.exec(choicesFile.text() || "")
+        root.asrChoice = match ? match[1] : ""
+    }
 
     // ------------------------------------------------------------------
     // Состояние текста
@@ -127,6 +150,7 @@ Scope {
     }
 
     readonly property bool wantAsr: window.showing
+        && root.asrAllowed
         && (root.state === "empty" || root.state === "error")
         && root.validTrack
         && root.player && root.player.isPlaying
@@ -142,10 +166,10 @@ Scope {
         if (root.state === "instrumental")
             return "♪  инструментал"
         if (root.state === "empty" || root.state === "error") {
-            if (root.liveError)
-                return "♪  текст не найден"
+            if (!root.asrAllowed || root.liveError)
+                return "♪  текста для этой песни нет"
             if (!root.player || !root.player.isPlaying)
-                return root.state === "error" ? "♪  нет связи с LRCLIB" : "♪  текст не найден"
+                return "♪  текста для этой песни нет"
             if (root.liveText)
                 return "●  " + root.liveText
             return "●  слушаю…"
@@ -524,5 +548,7 @@ Scope {
         }
         function visible(): bool { return window.showing }
         function status(): string { return root.state }
+        function text(): string { return root.pillText }
+        function asrEnabled(): bool { return root.asrAllowed }
     }
 }

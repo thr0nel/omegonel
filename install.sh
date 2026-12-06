@@ -80,6 +80,9 @@ APPS_CHOICES_SET=0
 # Файловый менеджер и редактор rice. Меняются в меню/флагами установщика.
 FILE_MANAGER="yazi"
 EDITOR_CHOICE="nvim"
+# Live-субтитры: скачивать ли модель whisper (~57 МБ). Меняется в меню/флагами.
+LYRICS_ASR=1
+LYRICS_ASR_SET=0
 
 SUDO=""
 SUDO_KEEPALIVE_PID=""
@@ -111,6 +114,8 @@ usage() {
   ./install.sh --no-hw          не трогать udev/группы/сервисы оборудования
   ./install.sh --file-manager=dolphin   yazi|dolphin|nautilus|thunar|pcmanfm|none
   ./install.sh --editor=code            nvim|code|zed|helix|kate|emacs|none
+  ./install.sh --with-lyrics-asr        скачать модель live-субтитров (≈57 МБ)
+  ./install.sh --no-lyrics-asr          не скачивать модель: без текста писать «текста нет»
   ./install.sh --uninstall      восстановить из последней резервной копии
 
 Подробный лог установки: $LOG_FILE
@@ -139,6 +144,10 @@ for arg in "$@"; do
             FILE_MANAGER="${arg#*=}"; APPS_CHOICES_SET=1; SKIP_MENU=1 ;;
         --editor=*|--ed=*)
             EDITOR_CHOICE="${arg#*=}"; APPS_CHOICES_SET=1; SKIP_MENU=1 ;;
+        --with-lyrics-asr)
+            LYRICS_ASR=1; LYRICS_ASR_SET=1 ;;
+        --no-lyrics-asr)
+            LYRICS_ASR=0; LYRICS_ASR_SET=1 ;;
         --no-tui)                  NO_TUI=1; SKIP_MENU=1 ;;
         --clean)                   CLEAN=1 ;;
         --verbose|-v)              VERBOSE=1 ;;
@@ -709,28 +718,44 @@ choose_editor() {
     APPS_CHOICES_SET=1
 }
 
+choose_lyrics_asr() {
+    if ui_confirm "Скачать модель live-субтитров whisper (≈57 МБ)?" y; then
+        LYRICS_ASR=1
+    else
+        LYRICS_ASR=0
+    fi
+    LYRICS_ASR_SET=1
+}
+
 choose_apps() {
     choose_file_manager
     choose_editor
+    choose_lyrics_asr
     APPS_CHOICES_SET=1
 }
 
 load_app_choices() {
     (( APPS_CHOICES_SET )) && return 0
-    local file="$SECRETS_DIR/choices.env" fm ed
+    local file="$SECRETS_DIR/choices.env" fm ed asr
     [[ -r "$file" ]] || return 0
     fm="$(sed -n 's/^OMEGONEL_FILE_MANAGER=//p' "$file" | head -n1)"
     ed="$(sed -n 's/^OMEGONEL_EDITOR=//p' "$file" | head -n1)"
+    asr="$(sed -n 's/^OMEGONEL_LYRICS_ASR=//p' "$file" | head -n1)"
     case "$fm" in
         yazi|dolphin|nautilus|thunar|pcmanfm|none) FILE_MANAGER="$fm" ;;
     esac
     case "$ed" in
         nvim|code|zed|helix|kate|emacs|none) EDITOR_CHOICE="$ed" ;;
     esac
+    if (( ! LYRICS_ASR_SET )); then
+        case "$asr" in
+            0|1) LYRICS_ASR="$asr" ;;
+        esac
+    fi
 }
 
 menu_settings() {
-    local choice rgb shutdown plymouth chsh clean verbose
+    local choice rgb shutdown plymouth chsh clean verbose lyrics
     while true; do
         banner
         rgb="выкл";       (( WITH_RGB ))      && rgb="вкл"
@@ -739,9 +764,11 @@ menu_settings() {
         chsh="да";        (( NO_CHSH ))       && chsh="нет"
         clean="нет";      (( CLEAN ))         && clean="да"
         verbose="нет";    (( VERBOSE ))       && verbose="да"
+        lyrics="вкл";     (( LYRICS_ASR ))    || lyrics="выкл"
         choice="$(menu_select "Настройки установки (Enter — переключить):" \
             "Файловый менеджер: $(fm_label "$FILE_MANAGER")" \
             "Редактор: $(ed_label "$EDITOR_CHOICE")" \
+            "Live-субтитры (модель ≈57 МБ): $lyrics" \
             "OpenRGB / подсветка: $rgb" \
             "Кинематографичное выключение: $shutdown" \
             "Чёрный Plymouth (вместе с выключением): $plymouth" \
@@ -752,6 +779,7 @@ menu_settings() {
         case "$choice" in
             "Файловый менеджер:"*) choose_file_manager ;;
             "Редактор:"*) choose_editor ;;
+            "Live-субтитры"*) LYRICS_ASR=$((!LYRICS_ASR)); LYRICS_ASR_SET=1 ;;
             "OpenRGB"*) WITH_RGB=$((!WITH_RGB)) ;;
             "Кинематографичное"*) WITH_SHUTDOWN=$((!WITH_SHUTDOWN)); (( WITH_SHUTDOWN )) || WITH_PLYMOUTH=0 ;;
             "Чёрный Plymouth"*) WITH_PLYMOUTH=$((!WITH_PLYMOUTH)); (( WITH_PLYMOUTH )) && WITH_SHUTDOWN=1 ;;
@@ -914,7 +942,7 @@ aur_helper() {
 }
 
 show_summary() {
-    local distro kernel session shell vendor aur
+    local distro kernel session shell vendor aur asr_label
     distro="$(. /etc/os-release 2>/dev/null && printf '%s %s' "${NAME:-Linux}" "${VERSION_ID:-}")"
     kernel="$(uname -r)"
     session="${XDG_SESSION_TYPE:-tty}"
@@ -950,6 +978,12 @@ show_summary() {
     fi
     printf '  %-12s %s\n' "Файловый мен." "$(fm_label "$FILE_MANAGER")"
     printf '  %-12s %s\n' "Редактор" "$(ed_label "$EDITOR_CHOICE")"
+    if (( LYRICS_ASR )); then
+        asr_label="вкл (модель ≈57 МБ)"
+    else
+        asr_label="выкл (писать «текста нет»)"
+    fi
+    printf '  %-12s %s\n' "Live-субтитры" "$asr_label"
     printf '  %-12s %s\n' "AUR" "${aur:-нет (yay/paru не найден)}"
     printf '  %-12s %s\n' "multilib" "$(multilib_enabled && echo да || echo нет)"
     printf '  %-12s %s\n' "Репозиторий" "$REPO_DIR"
@@ -1687,7 +1721,7 @@ write_app_choices() {
     ed_env="$(ed_env_command "$EDITOR_CHOICE")"
 
     if (( DRY_RUN )); then
-        info "[dry-run] FILE_MANAGER=$FILE_MANAGER EDITOR=$EDITOR_CHOICE"
+        info "[dry-run] FILE_MANAGER=$FILE_MANAGER EDITOR=$EDITOR_CHOICE LYRICS_ASR=$LYRICS_ASR"
         return 0
     fi
 
@@ -1697,6 +1731,7 @@ write_app_choices() {
 OMEGONEL_FILE_MANAGER=$FILE_MANAGER
 OMEGONEL_EDITOR=$EDITOR_CHOICE
 OMEGONEL_EDITOR_CMD=$ed_env
+OMEGONEL_LYRICS_ASR=$LYRICS_ASR
 EOF
     chmod 644 "$SECRETS_DIR/choices.env"
 
@@ -1713,6 +1748,11 @@ EOF
     apply_mime_defaults
     ok "файловый менеджер: $(fm_label "$FILE_MANAGER")"
     ok "редактор: $(ed_label "$EDITOR_CHOICE")"
+    if (( LYRICS_ASR )); then
+        ok "live-субтитры: включены (модель ≈57 МБ)"
+    else
+        ok "live-субтитры: выключены (без текста — «текста нет»)"
+    fi
 }
 
 substitute_paths() {
@@ -1793,8 +1833,12 @@ run_theme() {
 run_lyrics_asr() {
     local setup="$CONFIG_HOME/quickshell/desktop/musiclyrics/setup_asr.sh"
     [[ -f "$setup" ]] || return 0
-    (( DRY_RUN )) && { info "[dry-run] setup_asr.sh"; return 0; }
     say "Live-субтитры"
+    if (( ! LYRICS_ASR )); then
+        info "выключены: без текста плашка напишет «текста для этой песни нет»"
+        return 0
+    fi
+    (( DRY_RUN )) && { info "[dry-run] setup_asr.sh"; return 0; }
     if bash "$setup" --quiet; then
         ok "модель live-распознавания готова"
     else
