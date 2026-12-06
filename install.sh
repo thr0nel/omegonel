@@ -1332,6 +1332,11 @@ reload_session() {
         else
             warn "hyprctl reload не сработал — перезайдите в сессию"
         fi
+        # XDPH читает ~/.config/hypr/xdph.conf только при старте. Перезапуск
+        # нужен, чтобы новый custom_picker_binary заработал без перелогина.
+        if have systemctl && systemctl --user restart xdg-desktop-portal-hyprland.service >/dev/null 2>&1; then
+            ok "xdg-desktop-portal-hyprland перезапущен"
+        fi
     else
         info "Hyprland не запущен: конфиг применится при следующем входе"
     fi

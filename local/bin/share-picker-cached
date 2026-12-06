@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+#  Обёртка для xdg-desktop-portal-hyprland (screencopy:custom_picker_binary).
+#
+#  Discord, Slack, OBS и Chromium/Electron на одно «Поделиться экраном»
+#  открывают несколько ScreenCast-сессий: превью, звук, сам захват. XDPH
+#  запускает hyprland-share-picker на каждую сессию, поэтому один и тот же
+#  экран или окно приходилось выбирать 2–4 раза подряд.
+#
+#  Скрипт сериализует параллельные запросы через flock и повторяет первый
+#  выбор для повторов, так что диалог появляется один раз.
+#
+#  Протокол XDPH: в stdout должна быть строка
+#      [SELECTION][r/]<screen:ВЫХОД|window:ID|workspace-id:ID|region:...>
+#  Флаг "r" означает «разрешить restore token» (галочка в пикере).
+# ---------------------------------------------------------------------------
+
+set -u
+
+runtime="${XDG_RUNTIME_DIR:-/tmp}"
+cache="$runtime/xdph-share-picker.cache"
+lock="$cache.lock"
+ttl="${XDPH_PICKER_TTL:-15}"        # сек: повтор после закрытия диалога
+[[ "$ttl" =~ ^[0-9]+$ ]] || ttl=15
+picker="${XDPH_PICKER:-hyprland-share-picker}"
+
+# Момент запуска запроса. Если он пришёл, пока пикер ещё был открыт,
+# выбор нужно повторить независимо от того, сколько пользователь думал.
+started=$(date +%s)
+
+exec 9>"$lock"
+flock 9
+
+now=$(date +%s)
+if [[ -f "$cache" ]]; then
+    cached_at="$(sed -n '1p' "$cache")"
+    selection="$(sed -n '2p' "$cache")"
+    if [[ "$cached_at" =~ ^[0-9]+$ && -n "$selection" ]] && \
+       { (( cached_at >= started )) || (( now - cached_at <= ttl )); }; then
+        printf '%s\n' "$selection"
+        exit 0
+    fi
+fi
+
+out="$("$picker" "$@")"
+rc=$?
+selection="$(printf '%s\n' "$out" | grep -o '\[SELECTION\].*' | tail -n 1)"
+
+if (( rc == 0 )) && [[ -n "$selection" ]]; then
+    # Время пишем после закрытия диалога: пользователь мог выбирать долго,
+    # и повторы, пришедшие в это время, уже ждут на flock.
+    printf '%s\n%s\n' "$(date +%s)" "$selection" > "$cache"
+else
+    rm -f "$cache"                  # отмена сбрасывает прошлый выбор
+fi
+
+printf '%s\n' "$out"
+exit "$rc"
