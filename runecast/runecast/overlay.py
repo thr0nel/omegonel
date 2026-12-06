@@ -1,8 +1,10 @@
-"""Full-screen, interactive rune surface (Wayland/Linux).
+"""Monitor-sized, interactive rune surface (Wayland/Linux).
 
 Win+D (via a Hyprland bind) asks the running RuneCast instance to show this
-surface. The surface covers all windows. Draw with the left mouse button:
-press starts the rune, releasing applies it. Esc or right click cancels.
+surface. It is a transparent floating window, not fullscreen: Hyprland keeps
+drawing the windows underneath, so they stay visible through the grid. Draw
+with the left mouse button: press starts the rune, releasing applies it.
+Esc or right click cancels.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
-from . import patterns, render, theme
+from . import hyprland, patterns, render, theme
 from .config import AppConfig
 
 _FLAGS = (
@@ -70,6 +72,11 @@ class OverlayWindow(QWidget):
         self._active = False
         self._cache: QPixmap | None = None
         self._cache_key: tuple[int, int, float, bool, float] | None = None
+        self._hypr_tries = 0
+        self._hypr_timer = QTimer(self)
+        self._hypr_timer.setSingleShot(True)
+        self._hypr_timer.setInterval(60)
+        self._hypr_timer.timeout.connect(self._hypr_try_float)
 
     # ------------------------------------------------------------------ api
 
@@ -117,13 +124,40 @@ class OverlayWindow(QWidget):
         if handle is not None:
             handle.setScreen(screen)
         self.setGeometry(self._screen_geo)
-        self.showFullScreen()
+        # Show a normal (not fullscreen) window on purpose. Hyprland skips
+        # drawing the other windows on a workspace while a fullscreen client is
+        # mapped, so a transparent fullscreen overlay would show only the
+        # wallpaper. A floating, monitor-sized window keeps every window
+        # underneath visible through the transparent background.
+        self.show()
         self.raise_()
         self.activateWindow()
         self.setFocus(Qt.ActiveWindowFocusReason)
+        self._hypr_tries = 0
+        self._hypr_timer.start()
         self._timer.start()
         self.update()
         return True
+
+    def _hypr_try_float(self) -> None:
+        """Ask Hyprland to float and stretch the overlay over the monitor."""
+        if not self._active:
+            return
+        if not hyprland.available():
+            return
+        info = hyprland.overlay_window()
+        if info is None:
+            if self._hypr_tries < 10:
+                self._hypr_tries += 1
+                self._hypr_timer.start()
+            return
+        if int(info.get("fullscreen", 0) or 0):
+            hyprland.unfullscreen_overlay()
+        hyprland.float_overlay()
+        geo = self._screen_geo
+        hyprland.resize_overlay(geo.width(), geo.height())
+        hyprland.move_overlay(geo.x(), geo.y())
+        self.setGeometry(geo)
 
     def set_result(self, kind: str) -> None:
         """kind: 'ok' | 'error'. Called after the app matches/launches."""
@@ -139,6 +173,7 @@ class OverlayWindow(QWidget):
         self._builder = None
         self._drawing = False
         self._timer.stop()
+        self._hypr_timer.stop()
         self.hide()
         self._cache = None
         if was_active:

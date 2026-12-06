@@ -163,6 +163,11 @@ class RuneCastApp(QObject):
             return
         pos = QCursor.pos()
         screen = QGuiApplication.screenAt(pos) or QGuiApplication.primaryScreen()
+        workspace = ""
+        if hyprland.available():
+            monitor = screen.name() if screen is not None else ""
+            workspace = (hyprland.workspace_for_monitor(monitor)
+                         or hyprland.active_workspace_name())
         if not self.overlay.show_grid(screen, pos):
             log.warning("Could not open the rune overlay")
             return
@@ -171,19 +176,38 @@ class RuneCastApp(QObject):
             self._special_name = name
             self._special_opened = False
             QTimer.singleShot(120, lambda: self._place_special(name))
+        else:
+            QTimer.singleShot(80, lambda: self._place_on_workspace(workspace))
+
+    def _place_on_workspace(self, workspace: str, attempt: int = 0) -> None:
+        """Keep the floating overlay on the workspace that was active on open."""
+        if not self.overlay.is_active or not hyprland.available():
+            return
+        info = hyprland.overlay_window()
+        if info is None:
+            if attempt < 12:
+                QTimer.singleShot(
+                    70, lambda: self._place_on_workspace(workspace, attempt + 1)
+                )
+            return
+        if workspace:
+            current = str((info.get("workspace") or {}).get("name") or "")
+            if current != workspace:
+                hyprland.move_overlay_to_workspace(workspace)
+        self._focus_overlay()
 
     def _place_special(self, name: str, attempt: int = 0) -> None:
         """Move the overlay to a Hyprland special workspace and reveal it."""
         if not self.overlay.is_active or not hyprland.available():
             return
-        info = hyprland.active_window() or {}
-        if info.get("class") != "runecast" or info.get("title") != "RuneCast":
-            if attempt < 5:
+        info = hyprland.overlay_window()
+        if info is None:
+            if attempt < 8:
                 QTimer.singleShot(90, lambda: self._place_special(name, attempt + 1))
             return
         was_visible = hyprland.special_visible(name)
         self._special_opened = not was_visible
-        hyprland.move_active_to_special(name)
+        hyprland.move_overlay_to_special(name)
         QTimer.singleShot(220, lambda: self._ensure_special(name))
 
     def _ensure_special(self, name: str) -> None:
@@ -204,9 +228,12 @@ class RuneCastApp(QObject):
         QTimer.singleShot(220, self._focus_overlay)
 
     def _focus_overlay(self) -> None:
-        if self.overlay.is_active:
-            self.overlay.raise_()
-            self.overlay.activateWindow()
+        if not self.overlay.is_active:
+            return
+        if hyprland.available():
+            hyprland.focus_overlay()
+        self.overlay.raise_()
+        self.overlay.activateWindow()
 
     def _on_overlay_closed(self) -> None:
         name = self._special_name

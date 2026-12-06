@@ -25,6 +25,10 @@ BIND_START = "-- >>> RuneCast keybinds >>>"
 BIND_END = "-- <<< RuneCast keybinds <<<"
 CONF_BIND_START = "# >>> RuneCast keybinds >>>"
 CONF_BIND_END = "# <<< RuneCast keybinds <<<"
+RULE_START = "-- >>> RuneCast window rules >>>"
+RULE_END = "-- <<< RuneCast window rules <<<"
+CONF_RULE_START = "# >>> RuneCast window rules >>>"
+CONF_RULE_END = "# <<< RuneCast window rules <<<"
 
 
 def lua_quote(value: str) -> str:
@@ -91,6 +95,19 @@ def enable_lua(path: Path) -> None:
         BIND_END,
     ]
     text = text.rstrip() + "\n\n" + "\n".join(bind) + "\n"
+
+    text = strip_block(text, RULE_START, RULE_END)
+    rule = [
+        RULE_START,
+        "hl.window_rule({",
+        '    name = "runecast-overlay",',
+        '    match = { class = "^(runecast)$", title = "^RuneCast$" },',
+        "    float = true,",
+        "    no_blur = true,",
+        "})",
+        RULE_END,
+    ]
+    text = text.rstrip() + "\n\n" + "\n".join(rule) + "\n"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
 
@@ -102,6 +119,7 @@ def enable_conf(path: Path) -> None:
     text = path.read_text(encoding="utf-8") if path.exists() else ""
     text = strip_block(text, CONF_START, CONF_END)
     text = strip_block(text, CONF_BIND_START, CONF_BIND_END)
+    text = strip_block(text, CONF_RULE_START, CONF_RULE_END)
     block = (
         f"{CONF_START}\n"
         f"exec-once = \"{RUN_SH}\" --hidden\n"
@@ -109,7 +127,11 @@ def enable_conf(path: Path) -> None:
         f"{CONF_BIND_START}\n"
         f"bind = SUPER, D, exec, \"{RUN_SH}\" --open\n"
         f"bind = SUPER SHIFT, D, exec, \"{RUN_SH}\" --settings\n"
-        f"{CONF_BIND_END}\n"
+        f"{CONF_BIND_END}\n\n"
+        f"{CONF_RULE_START}\n"
+        f"windowrulev2 = float,class:^(runecast)$,title:^RuneCast$\n"
+        f"windowrulev2 = noblur,class:^(runecast)$,title:^RuneCast$\n"
+        f"{CONF_RULE_END}\n"
     )
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text + "\n" + block, encoding="utf-8")
@@ -148,10 +170,13 @@ def disable() -> None:
         if not path.exists():
             continue
         text = path.read_text(encoding="utf-8")
-        if start in text or BIND_START in text or CONF_BIND_START in text:
+        if (start in text or BIND_START in text or CONF_BIND_START in text
+                or RULE_START in text or CONF_RULE_START in text):
             text = strip_block(text, start, end)
             text = strip_block(text, BIND_START, BIND_END)
             text = strip_block(text, CONF_BIND_START, CONF_BIND_END)
+            text = strip_block(text, RULE_START, RULE_END)
+            text = strip_block(text, CONF_RULE_START, CONF_RULE_END)
             path.write_text(text, encoding="utf-8")
             changed = True
             print(f"Автозапуск и Win+D удалены из {path}")

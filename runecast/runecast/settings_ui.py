@@ -1015,8 +1015,9 @@ class SettingsWindow(QWidget):
         self.special_edit = QLineEdit()
         self.special_edit.setPlaceholderText("пусто — текущий; например runecast")
         self.special_edit.setToolTip(
-            "Если указать имя, Win+D разместит сетку на special:<имя> и покажет "
-            "её поверх всех окон. На special действует blur.special из Hyprland."
+            "Пусто — сетка на текущем столе, окна под ней чёткие. Если указать "
+            "имя, Win+D разместит сетку на special:<имя>; там фон размывает "
+            "blur.special из Hyprland."
         )
         self.special_edit.editingFinished.connect(self._commit_special)
         b.addWidget(self.special_edit)
