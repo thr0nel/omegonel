@@ -1,0 +1,4 @@
+# omegonel: кинематографичное выключение.
+# Пользователь может без пароля запускать только fade/stop/restore helper'а.
+# Устанавливается install.sh с подстановкой @USER@; проверяется visudo -cf.
+@USER@ ALL=(root) NOPASSWD: /usr/local/lib/omegonel/omegonel-fanctl fade, /usr/local/lib/omegonel/omegonel-fanctl stop, /usr/local/lib/omegonel/omegonel-fanctl restore

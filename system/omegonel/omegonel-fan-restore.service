@@ -1,0 +1,15 @@
+[Unit]
+Description=omegonel: restore automatic fan control
+Documentation=https://github.com/thr0nel/omegonel
+After=local-fs.target systemd-modules-load.service
+Wants=systemd-modules-load.service
+ConditionPathExists=/sys/class/hwmon
+
+[Service]
+Type=oneshot
+ExecStartPre=-/usr/bin/udevadm settle --timeout=10
+ExecStart=/usr/local/lib/omegonel/omegonel-fanctl restore --boot
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

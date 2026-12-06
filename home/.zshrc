@@ -117,7 +117,7 @@ unset _starship_cache
 # ----------------------------------------------------------------------------
 
 alias vi='nvim'
-alias off='systemctl poweroff'
+alias off='omegonel-shutdown || systemctl poweroff'
 alias ls='ls --color=auto'
 alias ll='ls -lah'
 alias la='ls -A'

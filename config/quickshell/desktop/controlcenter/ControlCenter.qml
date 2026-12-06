@@ -70,8 +70,8 @@ PanelWindow {
     readonly property var powerActions: [
         { icon: "󰌾", label: "Блок", command: "hyprlock" },
         { icon: "󰍃", label: "Выход", command: "hyprctl dispatch 'hl.dsp.exit()'" },
-        { icon: "󰜉", label: "Рестарт", command: "systemctl reboot" },
-        { icon: "󰐥", label: "Выкл", command: "systemctl poweroff" }
+        { icon: "󰜉", label: "Рестарт", command: "omegonel-shutdown --reboot || systemctl reboot" },
+        { icon: "󰐥", label: "Выкл", command: "omegonel-shutdown || systemctl poweroff" }
     ]
 
     function open() {

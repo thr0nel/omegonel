@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+# ============================================================================
+#  omegonel-fade — полноэкранный layer-shell оверлей «затухание в чёрный»
+# ============================================================================
+#  Создаёт по одной поверхности wlr-layer-shell (GTK3 + gtk-layer-shell) на
+#  каждый монитор, плавно увеличивает непрозрачность чёрного прямоугольника
+#  и остаётся на экране, пока процесс не завершат.
+#
+#  Используется командой omegonel-shutdown. Вручную:
+#      omegonel-fade --duration 1.2 --ready-file /tmp/fade.ready
+#
+#  Зависимости: gtk3, python-gobject, gtk-layer-shell (Arch: extra).
+# ============================================================================
+
+from __future__ import annotations
+
+import argparse
+import os
+import signal
+import sys
+import time
+
+
+def ease_in_out_cubic(t: float) -> float:
+    """Плавная кинематографичная кривая: медленный вход и выход."""
+    if t <= 0.0:
+        return 0.0
+    if t >= 1.0:
+        return 1.0
+    if t < 0.5:
+        return 4.0 * t * t * t
+    f = -2.0 * t + 2.0
+    return 1.0 - (f * f * f) / 2.0
+
+
+def write_ready(path: str) -> None:
+    if not path:
+        return
+    try:
+        directory = os.path.dirname(path)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(str(os.getpid()))
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+class FadeOverlay:
+    def __init__(self, duration: float, ready_file: str) -> None:
+        # Импортируем GTK только здесь, чтобы --help работал без дисплея.
+        import gi
+
+        gi.require_version("Gtk", "3.0")
+        gi.require_version("Gdk", "3.0")
+        gi.require_version("GtkLayerShell", "0.1")
+        from gi.repository import Gdk, GLib, Gtk, GtkLayerShell
+
+        self.Gdk = Gdk
+        self.GLib = GLib
+        self.Gtk = Gtk
+        self.LayerShell = GtkLayerShell
+
+        self.duration = max(0.01, float(duration))
+        self.ready_file = ready_file
+        self.start = time.monotonic()
+        self.alpha = 0.0
+        self.ready_written = False
+        self.windows = []
+        self.backgrounds = []
+
+        display = Gdk.Display.get_default()
+        if display is None:
+            raise RuntimeError("нет Wayland-дисплея (WAYLAND_DISPLAY не задан?)")
+
+        monitors = display.get_n_monitors()
+        if monitors <= 0:
+            raise RuntimeError("не найдено ни одного монитора")
+
+        cursor = None
+        try:
+            cursor = Gdk.Cursor.new_for_display(display, Gdk.CursorType.BLANK_CURSOR)
+        except Exception:
+            cursor = None
+
+        # Чёрный фон окна задаётся CSS; непрозрачность анимируется через
+        # Gtk.Widget.set_opacity(), поэтому python-cairo не требуется.
+        provider = Gtk.CssProvider()
+        try:
+            provider.load_from_data(b"window.omegonel-fade { background-color: #000000; }")
+            Gtk.StyleContext.add_provider_for_screen(
+                display.get_default_screen(),
+                provider,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+            )
+        except Exception:
+            provider = None
+
+        for index in range(monitors):
+            monitor = display.get_monitor(index)
+            if monitor is None:
+                continue
+
+            window = Gtk.Window()
+            window.set_decorated(False)
+            window.set_resizable(False)
+            window.set_skip_taskbar_hint(True)
+            window.set_skip_pager_hint(True)
+            window.set_accept_focus(False)
+            window.set_focus_on_map(False)
+            window.set_app_paintable(True)
+            window.set_title("omegonel-shutdown")
+
+            screen = window.get_screen()
+            visual = screen.get_rgba_visual() if screen is not None else None
+            if visual is not None and screen.is_composited():
+                window.set_visual(visual)
+
+            # init_for_window обязан вызываться до того, как окно показано.
+            GtkLayerShell.init_for_window(window)
+            GtkLayerShell.set_namespace(window, "omegonel-shutdown")
+            GtkLayerShell.set_layer(window, GtkLayerShell.Layer.OVERLAY)
+            GtkLayerShell.set_monitor(window, monitor)
+            GtkLayerShell.set_exclusive_zone(window, -1)
+            GtkLayerShell.set_keyboard_mode(
+                window, GtkLayerShell.KeyboardMode.NONE
+            )
+            for edge in (
+                GtkLayerShell.Edge.TOP,
+                GtkLayerShell.Edge.BOTTOM,
+                GtkLayerShell.Edge.LEFT,
+                GtkLayerShell.Edge.RIGHT,
+            ):
+                GtkLayerShell.set_anchor(window, edge, True)
+
+            if provider is not None:
+                try:
+                    window.get_style_context().add_class("omegonel-fade")
+                except Exception:
+                    pass
+
+            # Дочерний Box реально заполняет поверхность и получает цвет
+            # фона с альфой; одного Gtk.Window.set_opacity на Wayland мало.
+            background = Gtk.Box()
+            background.set_hexpand(True)
+            background.set_vexpand(True)
+            background.set_opacity(1.0)
+            window.add(background)
+            self._paint_background(background, 0.0)
+
+            if cursor is not None:
+                try:
+                    window.set_cursor(cursor)
+                except Exception:
+                    pass
+
+            window.show_all()
+            self.windows.append(window)
+            self.backgrounds.append(background)
+
+        if not self.windows:
+            raise RuntimeError("не удалось создать ни одной поверхности")
+
+        self.GLib.timeout_add(16, self._tick)
+
+    def _paint_background(self, widget, alpha: float) -> None:
+        rgba = self.Gdk.RGBA()
+        rgba.red = 0.0
+        rgba.green = 0.0
+        rgba.blue = 0.0
+        rgba.alpha = alpha
+        try:
+            widget.override_background_color(self.Gtk.StateFlags.NORMAL, rgba)
+        except Exception:
+            pass
+
+    def _tick(self) -> bool:
+        elapsed = time.monotonic() - self.start
+        progress = min(1.0, elapsed / self.duration)
+        self.alpha = ease_in_out_cubic(progress)
+
+        for background in self.backgrounds:
+            self._paint_background(background, self.alpha)
+
+        if not self.ready_written:
+            self.ready_written = True
+            write_ready(self.ready_file)
+
+        if progress >= 1.0:
+            # Оставляем чёрный экран на месте до выключения/сигнала.
+            return False
+        return True
+
+    def run(self) -> int:
+        try:
+            self.Gtk.main()
+        finally:
+            for window in self.windows:
+                try:
+                    window.destroy()
+                except Exception:
+                    pass
+        return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Полноэкранное затухание в чёрный через wlr-layer-shell"
+    )
+    parser.add_argument(
+        "--duration",
+        type=float,
+        default=1.2,
+        help="длительность затухания в секундах (по умолчанию 1.2)",
+    )
+    parser.add_argument(
+        "--ready-file",
+        default="",
+        help="файл, который создаётся после первого кадра (для синхронизации)",
+    )
+    args = parser.parse_args()
+
+    try:
+        overlay = FadeOverlay(args.duration, args.ready_file)
+    except Exception as exc:
+        print(f"omegonel-fade: {exc}", file=sys.stderr)
+        return 2
+
+    def _quit(_signum, _frame):
+        overlay.Gtk.main_quit()
+
+    signal.signal(signal.SIGTERM, _quit)
+    signal.signal(signal.SIGINT, _quit)
+
+    return overlay.run()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -16,7 +16,7 @@
 | `Super + Space` | плавающее окно 70 % по центру | toggle float + resize + move |
 | `Super + O` | выбрать прозрачность окна | `~/.config/hypr/scripts/opacity.sh` |
 | `Super + Tab` | заблокировать экран | `hyprlock` |
-| `Super + обратный апостроф` | меню выключения/выхода | `wlogout` |
+| `Super + обратный апостроф` | меню выключения/выхода | `wlogout` (пункты «Выкл»/«Рестарт» → `omegonel-shutdown`) |
 | `XF86MonBrightnessUp/Down` | яркость монитора | `monbright up/down 5` |
 | `Super + W` | выбрать обои | `quickshell -n -c hyprquickpaper` |
 

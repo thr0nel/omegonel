@@ -1,0 +1,350 @@
+#!/usr/bin/env bash
+# ============================================================================
+#  omegonel-shutdown — кинематографичное выключение
+# ============================================================================
+#  Синхронно:
+#    1. плавно затемняет все мониторы layer-shell оверлеем;
+#    2. плавно гасит RGB-подсветку через OpenRGB;
+#    3. плавно снижает PWM вентиляторов (root helper, если настроен);
+#    4. вызывает systemctl poweroff, когда экран уже чёрный.
+#
+#  Запуск:
+#      omegonel-shutdown
+#      omegonel-shutdown --reboot
+#      omegonel-shutdown --dry-run
+#
+#  Настройки: ~/.config/omegonel/shutdown.conf
+#  Лог:       ~/.local/state/omegonel/shutdown.log
+#  Отмена:    Ctrl+C в терминале до начала poweroff (подсветка и кулеры
+#             вернутся в исходное состояние).
+# ============================================================================
+set -uo pipefail
+umask 077
+
+SELF="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")"
+SELF_DIR="$(cd "$(dirname "$SELF")" && pwd)"
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
+CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp}"
+
+# Значения по умолчанию (переопределяются shutdown.conf и флагами).
+SCREEN_FADE=1.2
+RGB_FADE_DURATION=2.6
+FAN_FADE_DURATION=2.6
+HOLD=0.4
+RGB_ENABLED=1
+FAN_ENABLED=1
+OPENRGB_START_SERVER=1
+OPENRGB_SERVER_TIMEOUT=2.5
+POWEROFF_CMD="systemctl poweroff"
+
+CONF="$CONFIG_HOME/omegonel/shutdown.conf"
+if [[ -f "$CONF" ]]; then
+    # Пользовательский файл; значения проверяются ниже.
+    # shellcheck source=/dev/null
+    . "$CONF"
+fi
+
+OVERLAY="${OMEGONEL_FADE_BIN:-$SELF_DIR/omegonel-fade}"
+RGB_FADE="${OMEGONEL_RGB_FADE_BIN:-$SELF_DIR/omegonel-rgb-fade}"
+FANCTL="${OMEGONEL_FANCTL:-/usr/local/lib/omegonel/omegonel-fanctl}"
+RGB_STATE="$CACHE_HOME/omegonel/rgb-restore.json"
+LOG_DIR="$STATE_HOME/omegonel"
+LOG_FILE="$LOG_DIR/shutdown.log"
+LOCK_FILE="$RUNTIME_DIR/omegonel-shutdown.lock"
+READY_FILE=""
+
+DRY_RUN=0
+DEBUG=0
+NO_POWEROFF=0
+CANCEL=0
+CLEANED=0
+POWERING_OFF=0
+DPMS_OFF=0
+OVERLAY_PID=""
+RGB_PID=""
+FAN_PID=""
+
+usage() {
+    cat <<'EOF'
+omegonel-shutdown — плавное выключение без текстовых логов
+
+  --dry-run          показать план, ничего не менять
+  --reboot           не выключить, а перезагрузить
+  --no-rgb           не трогать RGB-подсветку
+  --no-fans          не трогать PWM вентиляторов
+  --screen-fade N    длительность затемнения экрана (сек)
+  --rgb-fade N       длительность гашения RGB (сек)
+  --fan-fade N       длительность снижения PWM (сек)
+  --hold N           пауза перед poweroff после анимации (сек)
+  --test             прогнать анимацию и восстановить всё, не выключать
+  --debug            писать лог в stderr
+  -h, --help         эта справка
+
+Настройки: ~/.config/omegonel/shutdown.conf
+Лог:       ~/.local/state/omegonel/shutdown.log
+EOF
+}
+
+is_number() {
+    [[ "${1:-}" =~ ^[0-9]+([.][0-9]+)?$ ]]
+}
+
+log() {
+    printf '%s %s\n' "$(date '+%F %T')" "$*" >&2
+}
+
+while (( $# )); do
+    case "$1" in
+        --dry-run|-n) DRY_RUN=1; shift ;;
+        --reboot) POWEROFF_CMD="systemctl reboot"; shift ;;
+        --no-rgb) RGB_ENABLED=0; shift ;;
+        --no-fans) FAN_ENABLED=0; shift ;;
+        --screen-fade) SCREEN_FADE="${2:-}"; shift 2 ;;
+        --rgb-fade) RGB_FADE_DURATION="${2:-}"; shift 2 ;;
+        --fan-fade) FAN_FADE_DURATION="${2:-}"; shift 2 ;;
+        --hold) HOLD="${2:-}"; shift 2 ;;
+        --test) NO_POWEROFF=1; shift ;;
+        --debug) DEBUG=1; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) printf 'omegonel-shutdown: неизвестный аргумент: %s\n' "$1" >&2; usage >&2; exit 2 ;;
+    esac
+done
+
+for value in "$SCREEN_FADE" "$RGB_FADE_DURATION" "$FAN_FADE_DURATION" "$HOLD"; do
+    is_number "$value" || { printf 'omegonel-shutdown: некорректное число: %s\n' "$value" >&2; exit 2; }
+done
+
+if (( ! RGB_ENABLED )); then RGB_FADE_DURATION=0; fi
+if (( ! FAN_ENABLED )); then FAN_FADE_DURATION=0; fi
+
+if (( ! DRY_RUN )); then
+    mkdir -p "$LOG_DIR" "$CACHE_HOME/omegonel" 2>/dev/null || true
+    if [[ -f "$LOG_FILE" ]] && (( $(stat -c %s "$LOG_FILE" 2>/dev/null || echo 0) > 262144 )); then
+        mv -f "$LOG_FILE" "$LOG_FILE.1" 2>/dev/null || true
+    fi
+    exec >>"$LOG_FILE" 2>&1
+fi
+(( DEBUG )) && exec 2>&1
+
+# Не запускаем второй экземпляр поверх первого.
+if command -v flock >/dev/null 2>&1; then
+    # Важно: не добавлять сюда 2>/dev/null — redirection у exec остаётся
+    # на весь скрипт и глушит лог.
+    if exec 9>"$LOCK_FILE"; then
+        if ! flock -n 9 2>/dev/null; then
+            log "уже выполняется"
+            exit 0
+        fi
+    fi
+fi
+
+TOTAL="$(awk -v s="$SCREEN_FADE" -v r="$RGB_FADE_DURATION" -v f="$FAN_FADE_DURATION" -v h="$HOLD" \
+    'BEGIN { m = s; if (r > m) m = r; if (f > m) m = f; printf "%.3f", m + h }')"
+
+log "старт: screen=$SCREEN_FADE rgb=$RGB_FADE_DURATION fan=$FAN_FADE_DURATION hold=$HOLD total=$TOTAL"
+
+print_plan() {
+    printf 'omegonel-shutdown: план\n'
+    printf '  загрузчик/сессия: %s\n' "${XDG_SESSION_TYPE:-?} / ${HYPRLAND_INSTANCE_SIGNATURE:+Hyprland}"
+    printf '  затемнение экрана: %.1f с (%s)\n' "$SCREEN_FADE" "$OVERLAY"
+    if (( RGB_ENABLED )); then
+        printf '  RGB: %.1f с' "$RGB_FADE_DURATION"
+        if command -v openrgb >/dev/null 2>&1; then
+            printf ' (openrgb найден)\n'
+            if [[ -x "$RGB_FADE" ]]; then
+                "$RGB_FADE" --dry-run 2>&1 | sed 's/^/    /' || true
+            fi
+        else
+            printf ' (openrgb не найден — пропуск)\n'
+        fi
+    else
+        printf '  RGB: выключено\n'
+    fi
+    if (( FAN_ENABLED )); then
+        if [[ -x "$FANCTL" ]]; then
+            printf '  вентиляторы: %.1f с (%s)\n' "$FAN_FADE_DURATION" "$FANCTL"
+        else
+            printf '  вентиляторы: helper не установлен — пропуск\n'
+        fi
+    else
+        printf '  вентиляторы: выключено\n'
+    fi
+    printf '  poweroff: %s\n' "$POWEROFF_CMD"
+    printf '  всего до poweroff: %.1f с\n' "$TOTAL"
+}
+
+start_overlay() {
+    [[ -x "$OVERLAY" ]] || { log "overlay не найден: $OVERLAY"; return 1; }
+    if [[ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] || ! command -v hyprctl >/dev/null 2>&1; then
+        log "Hyprland не обнаружен — оверлей пропущен"
+        return 1
+    fi
+
+    READY_FILE="$(mktemp "$RUNTIME_DIR/omegonel-fade.XXXXXX" 2>/dev/null || true)"
+    [[ -n "$READY_FILE" ]] && rm -f "$READY_FILE"
+
+    if command -v setsid >/dev/null 2>&1; then
+        setsid "$OVERLAY" --duration "$SCREEN_FADE" --ready-file "$READY_FILE" >/dev/null 2>&1 &
+    else
+        nohup "$OVERLAY" --duration "$SCREEN_FADE" --ready-file "$READY_FILE" >/dev/null 2>&1 &
+    fi
+    OVERLAY_PID=$!
+
+    local i
+    for ((i = 0; i < 30; i++)); do
+        [[ -n "$READY_FILE" && -f "$READY_FILE" ]] && break
+        sleep 0.05
+    done
+
+    if [[ -n "$READY_FILE" && -f "$READY_FILE" ]]; then
+        log "оверлей готов (pid $OVERLAY_PID)"
+        return 0
+    fi
+
+    log "оверлей не ответил — аварийно выключаю DPMS"
+    if hyprctl dispatch dpms off >/dev/null 2>&1; then
+        DPMS_OFF=1
+    fi
+    return 1
+}
+
+start_rgb() {
+    (( RGB_ENABLED )) || return 0
+    [[ -x "$RGB_FADE" ]] || { log "RGB helper не найден"; return 0; }
+    command -v openrgb >/dev/null 2>&1 || { log "openrgb не найден — RGB пропущен"; return 0; }
+
+    local server_flag=()
+    (( OPENRGB_START_SERVER )) && server_flag=(--start-server)
+
+    "$RGB_FADE" \
+        --duration "$RGB_FADE_DURATION" \
+        --server-timeout "$OPENRGB_SERVER_TIMEOUT" \
+        --state-file "$RGB_STATE" \
+        "${server_flag[@]}" &
+    RGB_PID=$!
+    log "RGB fade запущен (pid $RGB_PID)"
+}
+
+start_fans() {
+    (( FAN_ENABLED )) || return 0
+    [[ -x "$FANCTL" ]] || { log "fan helper не установлен: $FANCTL"; return 0; }
+
+    # sudo -n никогда не спрашивает пароль: если правила нет, просто пропускаем.
+    if sudo -n -l "$FANCTL" fade >/dev/null 2>&1; then
+        sudo -n "$FANCTL" fade >/dev/null 2>&1 &
+        FAN_PID=$!
+        log "fan fade запущен (pid $FAN_PID)"
+    else
+        log "fan fade: нет sudoers-правила для $FANCTL fade"
+    fi
+}
+
+restore_rgb() {
+    [[ -f "$RGB_STATE" ]] || return 0
+    if [[ -x "$RGB_FADE" ]]; then
+        "$RGB_FADE" --restore-state "$RGB_STATE" >/dev/null 2>&1 || true
+    fi
+    rm -f "$RGB_STATE"
+}
+
+restore_fans() {
+    [[ -x "$FANCTL" ]] || return 0
+    sudo -n "$FANCTL" restore >/dev/null 2>&1 || true
+}
+
+cleanup() {
+    (( CLEANED )) && return 0
+    CLEANED=1
+    trap - EXIT INT TERM
+    (( DRY_RUN )) && return 0
+
+    if (( ! POWERING_OFF )); then
+        if (( NO_POWEROFF )); then
+            log "тест: восстанавливаю подсветку и вентиляторы"
+        else
+            log "отмена/ошибка — восстанавливаю подсветку и вентиляторы"
+        fi
+        if [[ -n "$OVERLAY_PID" ]] && kill -0 "$OVERLAY_PID" 2>/dev/null; then
+            kill "$OVERLAY_PID" 2>/dev/null || true
+        fi
+        if (( DPMS_OFF )); then
+            hyprctl dispatch dpms on >/dev/null 2>&1 || true
+        fi
+        # Останавливаем фоновые fade-процессы, иначе они могут снова
+        # записать нули уже после восстановления.
+        if [[ -n "$RGB_PID" ]] && kill -0 "$RGB_PID" 2>/dev/null; then
+            kill "$RGB_PID" 2>/dev/null || true
+        fi
+        if [[ -x "$FANCTL" ]]; then
+            sudo -n "$FANCTL" stop >/dev/null 2>&1 || true
+        fi
+        restore_rgb
+        restore_fans
+        [[ -n "$READY_FILE" ]] && rm -f "$READY_FILE"
+        if (( CANCEL )) && command -v notify-send >/dev/null 2>&1; then
+            notify-send -a omegonel-shutdown "Выключение отменено" \
+                "Подсветка и вентиляторы восстановлены" >/dev/null 2>&1 || true
+        fi
+    else
+        # Экран должен оставаться чёрным до фактического poweroff.
+        [[ -n "$READY_FILE" ]] && rm -f "$READY_FILE"
+    fi
+
+    return 0
+}
+
+on_signal() {
+    CANCEL=1
+    exit 130
+}
+
+trap cleanup EXIT
+trap on_signal INT TERM
+
+if (( DRY_RUN )); then
+    print_plan
+    exit 0
+fi
+
+# В TTY/без Hyprland оверлей невозможен — не мешаем штатному выключению.
+if [[ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+    log "не Hyprland-сессия: сразу $POWEROFF_CMD"
+    POWERING_OFF=1
+    read -r -a POWER_CMD <<<"$POWEROFF_CMD"
+    "${POWER_CMD[@]}" || { POWERING_OFF=0; log "poweroff не удался"; exit 1; }
+    exit 0
+fi
+
+start_overlay || true
+start_rgb
+start_fans
+
+log "анимация: ждём $TOTAL с"
+sleep "$TOTAL" &
+SLEEP_PID=$!
+wait "$SLEEP_PID" || true
+
+if (( NO_POWEROFF )); then
+    log "тестовый режим: poweroff пропущен"
+    exit 0
+fi
+
+# Экран уже чёрный; DPMS off убирает курсор и подсветку матрицы.
+if hyprctl dispatch dpms off >/dev/null 2>&1; then
+    DPMS_OFF=1
+fi
+
+POWERING_OFF=1
+log "poweroff: $POWEROFF_CMD"
+read -r -a POWER_CMD <<<"$POWEROFF_CMD"
+if "${POWER_CMD[@]}"; then
+    log "команда выключения принята"
+    # Оставляем оверлей и последний чёрный кадр подсветки до конца сессии.
+    exit 0
+fi
+
+POWERING_OFF=0
+log "poweroff не удался — откат"
+exit 1

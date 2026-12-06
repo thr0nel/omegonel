@@ -26,6 +26,9 @@
 #      --backup           сохранить живые конфиги в репозиторий
 #      --doctor           диагностика
 #      --with-rgb         OpenRGB + калибровка подсветки
+#      --with-shutdown    кинематографичное выключение (root helper, sudoers,
+#                         тихая командная строка ядра)
+#      --with-plymouth    чёрная тема Plymouth (вместе с --with-shutdown)
 #      --no-chsh          не менять оболочку входа
 #      --no-tui           без меню/прогресс-бара, обычный вывод
 #      --clean            удалять файлы, которых больше нет в репозитории
@@ -58,6 +61,9 @@ DO_PACKAGES=1
 ASSUME_YES=0
 DRY_RUN=0
 WITH_RGB=0
+WITH_SHUTDOWN=0
+WITH_PLYMOUTH=0
+REFRESH_SHUTDOWN=0
 NO_CHSH=0
 NO_TUI=0
 CLEAN=0
@@ -91,6 +97,8 @@ usage() {
   ./install.sh --update         обновить конфиги без пакетов
   ./install.sh --dry-run        показать план, ничего не менять
   ./install.sh --with-rgb       добавить OpenRGB и калибровку подсветки
+  ./install.sh --with-shutdown  кинематографичное выключение + тихий boot
+  ./install.sh --with-plymouth  чёрный Plymouth (включает --with-shutdown)
   ./install.sh --uninstall      восстановить из последней резервной копии
 
 Подробный лог установки: $LOG_FILE
@@ -110,6 +118,8 @@ for arg in "$@"; do
         --backup)                  MODE=backup; SKIP_MENU=1 ;;
         --doctor)                  MODE=doctor; SKIP_MENU=1 ;;
         --with-rgb)                WITH_RGB=1 ;;
+        --with-shutdown)           WITH_SHUTDOWN=1 ;;
+        --with-plymouth)           WITH_SHUTDOWN=1; WITH_PLYMOUTH=1 ;;
         --no-chsh)                 NO_CHSH=1 ;;
         --no-tui)                  NO_TUI=1; SKIP_MENU=1 ;;
         --clean)                   CLEAN=1 ;;
@@ -170,8 +180,8 @@ init_log() {
         printf 'omegonel %s — %s\n' "$VERSION" "$(date '+%F %T')"
         printf 'repo: %s\n' "$REPO_DIR"
         printf 'args: %s\n' "$*"
-        printf 'mode: %s packages=%s dry_run=%s rgb=%s chsh=%s clean=%s\n\n' \
-            "$MODE" "$DO_PACKAGES" "$DRY_RUN" "$WITH_RGB" "$NO_CHSH" "$CLEAN"
+        printf 'mode: %s packages=%s dry_run=%s rgb=%s shutdown=%s plymouth=%s chsh=%s clean=%s\n\n' \
+            "$MODE" "$DO_PACKAGES" "$DRY_RUN" "$WITH_RGB" "$WITH_SHUTDOWN" "$WITH_PLYMOUTH" "$NO_CHSH" "$CLEAN"
     } >>"$LOG_FILE"
 }
 
@@ -516,21 +526,27 @@ menu_select() {
 }
 
 menu_settings() {
-    local choice rgb chsh clean verbose
+    local choice rgb shutdown plymouth chsh clean verbose
     while true; do
         banner
-        rgb="выкл";     (( WITH_RGB )) && rgb="вкл"
-        chsh="да";      (( NO_CHSH ))  && chsh="нет"
-        clean="нет";    (( CLEAN ))    && clean="да"
-        verbose="нет";  (( VERBOSE ))  && verbose="да"
+        rgb="выкл";       (( WITH_RGB ))      && rgb="вкл"
+        shutdown="выкл";  (( WITH_SHUTDOWN )) && shutdown="вкл"
+        plymouth="нет";   (( WITH_PLYMOUTH )) && plymouth="да"
+        chsh="да";        (( NO_CHSH ))       && chsh="нет"
+        clean="нет";      (( CLEAN ))         && clean="да"
+        verbose="нет";    (( VERBOSE ))       && verbose="да"
         choice="$(menu_select "Настройки установки (Enter — переключить):" \
             "OpenRGB / подсветка: $rgb" \
+            "Кинематографичное выключение: $shutdown" \
+            "Чёрный Plymouth (вместе с выключением): $plymouth" \
             "zsh оболочкой входа: $chsh" \
             "Удалять лишние файлы (--clean): $clean" \
             "Подробный лог команд (--verbose): $verbose" \
             "← Назад")" || return 0
         case "$choice" in
             "OpenRGB"*) WITH_RGB=$((!WITH_RGB)) ;;
+            "Кинематографичное"*) WITH_SHUTDOWN=$((!WITH_SHUTDOWN)); (( WITH_SHUTDOWN )) || WITH_PLYMOUTH=0 ;;
+            "Чёрный Plymouth"*) WITH_PLYMOUTH=$((!WITH_PLYMOUTH)); (( WITH_PLYMOUTH )) && WITH_SHUTDOWN=1 ;;
             "zsh"*)     NO_CHSH=$((!NO_CHSH)) ;;
             "Удалять"*) CLEAN=$((!CLEAN)) ;;
             "Подробный"*) VERBOSE=$((!VERBOSE)) ;;
@@ -963,6 +979,14 @@ install_packages() {
             $SUDO pacman -S --needed --noconfirm openrgb i2c-tools || warn "OpenRGB не установился"
         fi
     fi
+    if (( WITH_PLYMOUTH )); then
+        say "Plymouth (чёрный экран загрузки)"
+        if (( DRY_RUN )); then
+            printf '  [dry-run] %s pacman -S --needed --noconfirm plymouth\n' "$SUDO"
+        else
+            $SUDO pacman -S --needed --noconfirm plymouth || warn "Plymouth не установился"
+        fi
+    fi
 }
 
 # ---------------------------------------------------------------------------
@@ -986,7 +1010,7 @@ make_backup() {
     fi
     mkdir -p "$BACKUP_DIR"
     for d in hypr waybar quickshell foot kitty rofi dunst wlogout fastfetch cava yazi nvim \
-             gtk-3.0 gtk-4.0 nwg-look hypr-session-restore autostart omegonel OpenRGB devicetheming; do
+             gtk-3.0 gtk-4.0 nwg-look hypr-session-restore autostart omegonel OpenRGB devicetheming systemd; do
         if [[ -e "$CONFIG_HOME/$d" ]]; then
             cp -a "$CONFIG_HOME/$d" "$BACKUP_DIR/"
         fi
@@ -1123,12 +1147,24 @@ copy_configs() {
     for f in starship.toml mimeapps.list; do
         copy_file "$f" || rc=1
     done
+    # Только свой user-юнит: --clean не должен удалять чужие файлы в
+    # ~/.config/systemd/user.
+    copy_file "systemd/user/omegonel-openrgb.service" || rc=1
 
     # secret example
     if [[ -f "$REPO_DIR/config/omegonel/secrets.env.example" ]]; then
         run mkdir -p "$SECRETS_DIR" || rc=1
         run cp -a "$REPO_DIR/config/omegonel/secrets.env.example" "$SECRETS_DIR/secrets.env.example" || rc=1
         ok "omegonel/secrets.env.example"
+    fi
+
+    # Настройки выключения: пользовательский файл не перезаписываем.
+    if [[ -f "$REPO_DIR/config/omegonel/shutdown.conf" ]]; then
+        if [[ ! -f "$SECRETS_DIR/shutdown.conf" ]]; then
+            copy_file "omegonel/shutdown.conf" || rc=1
+        else
+            info "сохранён существующий omegonel/shutdown.conf"
+        fi
     fi
 
     # ~/.zshrc
@@ -1311,6 +1347,215 @@ install_command_stub() {
 }
 
 # ---------------------------------------------------------------------------
+#  Кинематографичное выключение: root helper, sudoers, тихий загрузчик
+# ---------------------------------------------------------------------------
+target_user() {
+    if [[ -n "${SUDO_USER:-}" ]]; then
+        printf '%s\n' "$SUDO_USER"
+    elif (( EUID == 0 )); then
+        stat -c %U "$REPO_DIR" 2>/dev/null || printf 'root\n'
+    else
+        id -un
+    fi
+}
+
+quiet_cmdline_applied() {
+    local line=""
+    if [[ -r /etc/kernel/cmdline ]]; then
+        line="$(cat /etc/kernel/cmdline 2>/dev/null || true)"
+    elif [[ -r /etc/default/grub ]]; then
+        line="$(sed -nE 's/^GRUB_CMDLINE_LINUX_DEFAULT="(.*)"$/\1/p' /etc/default/grub 2>/dev/null | tail -n1)"
+    else
+        return 1
+    fi
+    local p
+    for p in quiet loglevel=0 systemd.show_status=false rd.udev.log_level=0 vt.global_cursor_default=0; do
+        [[ " $line " == *" $p "* ]] || return 1
+    done
+    return 0
+}
+
+detect_existing_shutdown() {
+    (( WITH_SHUTDOWN )) && return 0
+    if [[ -e /usr/local/lib/omegonel/omegonel-fanctl || \
+          -e /etc/systemd/system/omegonel-fan-restore.service ]]; then
+        REFRESH_SHUTDOWN=1
+    fi
+}
+
+install_shutdown_root() {
+    if (( ! WITH_SHUTDOWN && ! REFRESH_SHUTDOWN )); then
+        info "кинематографичное выключение пропущено (--with-shutdown)"
+        return 0
+    fi
+
+    say "Кинематографичное выключение"
+    local helper="$REPO_DIR/system/omegonel/omegonel-fanctl"
+    local unit="$REPO_DIR/system/omegonel/omegonel-fan-restore.service"
+    local sudoers_src="$REPO_DIR/system/omegonel/omegonel-shutdown.sudoers"
+    local quiet="$REPO_DIR/scripts/quiet-shutdown.sh"
+    local target="/usr/local/lib/omegonel/omegonel-fanctl"
+    local unit_target="/etc/systemd/system/omegonel-fan-restore.service"
+    local sudoers_target="/etc/sudoers.d/omegonel-shutdown"
+    local user
+    user="$(target_user)"
+
+    if [[ ! -f "$helper" || ! -f "$unit" || ! -f "$sudoers_src" ]]; then
+        warn "файлы выключения не найдены в репозитории"
+        return 1
+    fi
+
+    local quiet_args=(--apply)
+    if (( WITH_PLYMOUTH )); then
+        if (( DRY_RUN )) || have plymouth-set-default-theme; then
+            quiet_args+=(--with-plymouth)
+        else
+            warn "plymouth не установлен — тема пропущена, параметры тишины применятся"
+        fi
+    fi
+
+    if (( DRY_RUN )); then
+        printf '  [dry-run] install -Dm755 %s %s\n' "$helper" "$target"
+        printf '  [dry-run] install -Dm644 %s %s\n' "$unit" "$unit_target"
+        printf '  [dry-run] systemctl daemon-reload && systemctl enable --now omegonel-fan-restore.service\n'
+        printf '  [dry-run] sed @USER@ → %s > %s && visudo -cf && install -m440\n' \
+            "$user" "$sudoers_target"
+        if (( ! REFRESH_SHUTDOWN )) && [[ -f "$quiet" ]]; then
+            printf '  [dry-run] bash %s %s\n' "$quiet" "${quiet_args[*]}"
+        fi
+        return 0
+    fi
+
+    if ! sudo_auth; then
+        warn "без sudo root-часть выключения пропущена"
+        warn "позже: ./install.sh --update --with-shutdown (установщик сам попросит sudo)"
+        return 0
+    fi
+
+    if ! run $SUDO install -Dm755 "$helper" "$target"; then
+        warn "не удалось установить $target"
+        return 1
+    fi
+    ok "helper: $target"
+
+    if run $SUDO install -Dm644 "$unit" "$unit_target" && \
+       run $SUDO systemctl daemon-reload && \
+       run $SUDO systemctl enable --now omegonel-fan-restore.service; then
+        ok "systemd: omegonel-fan-restore.service"
+    else
+        warn "systemd-юнит восстановления вентиляторов не включён"
+    fi
+
+    # sudoers ставим только после проверки синтаксиса: ошибка здесь может
+    # сломать sudo целиком.
+    local tmp
+    tmp="$(mktemp /tmp/omegonel-sudoers.XXXXXX)"
+    sed "s/@USER@/$user/g" "$sudoers_src" >"$tmp"
+    if ! have visudo; then
+        warn "visudo не найден — sudoers не установлен"
+    elif $SUDO visudo -cf "$tmp" >>"$LOG_FILE" 2>&1; then
+        if run $SUDO install -Dm440 "$tmp" "$sudoers_target"; then
+            ok "sudoers: $sudoers_target ($user)"
+        else
+            warn "не удалось установить $sudoers_target"
+        fi
+    else
+        warn "visudo отклонил $sudoers_src — правило не установлено"
+    fi
+    rm -f "$tmp"
+
+    # Тихая командная строка ядра (без текста systemd/ядра на экране).
+    if (( REFRESH_SHUTDOWN )); then
+        info "тихий загрузчик не менялся (обновление helper)"
+    elif [[ "${OMEGONEL_SKIP_QUIET:-0}" == "1" ]]; then
+        info "тихий загрузчик пропущен (OMEGONEL_SKIP_QUIET=1)"
+    elif (( ! WITH_PLYMOUTH )) && quiet_cmdline_applied; then
+        ok "тихий загрузчик уже настроен"
+    elif [[ -f "$quiet" && ( -f /etc/kernel/cmdline || -f /etc/default/grub ) ]]; then
+        if run $SUDO bash "$quiet" "${quiet_args[@]}"; then
+            ok "тихий загрузчик: параметры применены (нужна перезагрузка)"
+        else
+            warn "не удалось обновить командную строку ядра"
+        fi
+    else
+        warn "загрузчик не распознан — тихий boot пропущен"
+        warn "вручную: sudo bash $quiet --apply"
+    fi
+
+    return 0
+}
+
+install_openrgb_service() {
+    if (( ! WITH_RGB )); then
+        return 0
+    fi
+    local unit="$CONFIG_HOME/systemd/user/omegonel-openrgb.service"
+    local src="$REPO_DIR/config/systemd/user/omegonel-openrgb.service"
+    if [[ ! -f "$unit" && ! -f "$src" ]]; then
+        info "user-юнит OpenRGB не найден"
+        return 0
+    fi
+    if ! have openrgb; then
+        warn "openrgb не установлен — сервис подсветки пропущен"
+        return 0
+    fi
+    if (( DRY_RUN )); then
+        printf '  [dry-run] systemctl --user daemon-reload && systemctl --user enable --now omegonel-openrgb.service\n'
+        return 0
+    fi
+    if ! have systemctl; then
+        warn "systemctl не найден — сервис OpenRGB пропущен"
+        return 0
+    fi
+    if systemctl --user daemon-reload >>"$LOG_FILE" 2>&1 && \
+       systemctl --user enable --now omegonel-openrgb.service >>"$LOG_FILE" 2>&1; then
+        ok "OpenRGB SDK-сервер: omegonel-openrgb.service"
+    else
+        warn "user-сервис OpenRGB не запустился (включится при следующем входе)"
+        systemctl --user enable omegonel-openrgb.service >>"$LOG_FILE" 2>&1 || true
+    fi
+    return 0
+}
+
+remove_openrgb_service() {
+    local unit="$CONFIG_HOME/systemd/user/omegonel-openrgb.service"
+    [[ -e "$unit" ]] || return 0
+    if (( DRY_RUN )); then
+        printf '  [dry-run] systemctl --user disable --now omegonel-openrgb.service && rm -f %s\n' "$unit"
+        return 0
+    fi
+    systemctl --user disable --now omegonel-openrgb.service >>"$LOG_FILE" 2>&1 || true
+    rm -f "$unit"
+    systemctl --user daemon-reload >>"$LOG_FILE" 2>&1 || true
+    ok "OpenRGB SDK-сервер удалён"
+    return 0
+}
+
+remove_shutdown_root() {
+    local target="/usr/local/lib/omegonel/omegonel-fanctl"
+    local unit_target="/etc/systemd/system/omegonel-fan-restore.service"
+    local sudoers_target="/etc/sudoers.d/omegonel-shutdown"
+    # /etc/sudoers.d недоступен на чтение обычному пользователю, поэтому
+    # ориентируемся на helper и юнит; sudoers удаляется вместе с ними.
+    [[ -e "$target" || -e "$unit_target" ]] || return 0
+
+    if (( DRY_RUN )); then
+        printf '  [dry-run] systemctl disable --now omegonel-fan-restore.service\n'
+        printf '  [dry-run] rm -f %s %s %s\n' "$target" "$unit_target" "$sudoers_target"
+        return 0
+    fi
+    if ! sudo_auth; then
+        warn "root-часть выключения не удалена (нет sudo)"
+        return 0
+    fi
+    run $SUDO systemctl disable --now omegonel-fan-restore.service >>"$LOG_FILE" 2>&1 || true
+    run $SUDO rm -f "$target" "$unit_target" "$sudoers_target" || true
+    run $SUDO systemctl daemon-reload >>"$LOG_FILE" 2>&1 || true
+    ok "root-часть выключения удалена"
+    return 0
+}
+
+# ---------------------------------------------------------------------------
 #  Установка / обновление
 # ---------------------------------------------------------------------------
 show_completion() {
@@ -1324,6 +1569,9 @@ show_completion() {
     printf '  Лог:     %s\n' "$LOG_FILE" >&3
     printf '  Бэкап:   %s\n' "$BACKUP_DIR" >&3
     printf '  Секреты: %s\n' "$SECRETS_FILE" >&3
+    if (( WITH_SHUTDOWN || REFRESH_SHUTDOWN )); then
+        printf '  Выключение: omegonel shutdown (перезагрузка: omegonel shutdown --reboot)\n' >&3
+    fi
     printf '  Дальше:  omegonel doctor · omegonel keys\n' >&3
 }
 
@@ -1369,11 +1617,14 @@ ask_reboot() {
 
 do_install() {
     local total=2 planned_packages=0
+    detect_existing_shutdown
     if (( DO_PACKAGES )); then
         total=$((total + 40))
         planned_packages=1
     fi
     total=$((total + 4 + 6 + 2 + 22 + 4 + 4 + 6 + 3 + 3 + 2 + 2))
+    (( WITH_SHUTDOWN || REFRESH_SHUTDOWN )) && total=$((total + 30))
+    (( WITH_RGB )) && total=$((total + 2))
 
     progress_init "$total"
     progress_step "Сводка системы" 2 show_summary
@@ -1399,6 +1650,12 @@ do_install() {
     progress_step "Мониторы" 3 generate_monitors
     progress_step "Тема" 3 run_theme
     progress_step "Команды" 2 install_command_stub
+    if (( WITH_SHUTDOWN || REFRESH_SHUTDOWN )); then
+        progress_step "Выключение (root)" 30 install_shutdown_root
+    fi
+    if (( WITH_RGB )); then
+        progress_step "OpenRGB-сервис" 2 install_openrgb_service
+    fi
     progress_step "Перезагрузка конфигов" 2 reload_session
 
     progress_finish
@@ -1408,6 +1665,9 @@ do_install() {
 
 do_update() {
     local total=$((3 + 5 + 8 + 2 + 35 + 5 + 6 + 12 + 6 + 10 + 3 + 5))
+    detect_existing_shutdown
+    (( WITH_SHUTDOWN || REFRESH_SHUTDOWN )) && total=$((total + 30))
+    (( WITH_RGB )) && total=$((total + 2))
     progress_init "$total"
     progress_step "Сводка системы" 3 show_summary
     progress_step "Проверка зависимостей" 5 preflight
@@ -1420,6 +1680,12 @@ do_update() {
     progress_step "Мониторы" 6 generate_monitors
     progress_step "Тема" 10 run_theme
     progress_step "Команды" 3 install_command_stub
+    if (( WITH_SHUTDOWN || REFRESH_SHUTDOWN )); then
+        progress_step "Выключение (root)" 30 install_shutdown_root
+    fi
+    if (( WITH_RGB )); then
+        progress_step "OpenRGB-сервис" 2 install_openrgb_service
+    fi
     progress_step "Перезагрузка конфигов" 5 reload_session
 
     progress_finish
@@ -1441,6 +1707,8 @@ do_uninstall() {
             name="$(basename "$f")"
             [[ -f "$LOCAL_BIN/$name" ]] && cmp -s "$f" "$LOCAL_BIN/$name" && rm -f "$LOCAL_BIN/$name" && ok "удалено: $name"
         done
+        remove_openrgb_service
+        remove_shutdown_root
         return 0
     fi
     printf '  Последняя резервная копия: %s\n' "$latest"
@@ -1473,6 +1741,8 @@ do_uninstall() {
         fi
         ok "конфиги восстановлены из $latest"
     fi
+    remove_openrgb_service
+    remove_shutdown_root
 }
 
 # ---------------------------------------------------------------------------
@@ -1490,7 +1760,7 @@ elif (( UI_TTY )); then
     banner
 fi
 
-log_line "selected: mode=$MODE packages=$DO_PACKAGES assume_yes=$ASSUME_YES dry_run=$DRY_RUN rgb=$WITH_RGB no_chsh=$NO_CHSH clean=$CLEAN verbose=$VERBOSE"
+log_line "selected: mode=$MODE packages=$DO_PACKAGES assume_yes=$ASSUME_YES dry_run=$DRY_RUN rgb=$WITH_RGB shutdown=$WITH_SHUTDOWN plymouth=$WITH_PLYMOUTH no_chsh=$NO_CHSH clean=$CLEAN verbose=$VERBOSE"
 
 setup_sudo
 

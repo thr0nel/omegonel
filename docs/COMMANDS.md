@@ -23,9 +23,13 @@ omegonel keys              # кейбинды
 omegonel commands          # этот файл
 omegonel gpu               # информация о GPU
 omegonel restart           # перезапустить Waybar/Quickshell
+omegonel shutdown [флаги]  # плавное выключение (--reboot, --test, --dry-run)
+omegonel quiet-boot        # тихий загрузчик: убрать текст ядра/systemd
 omegonel uninstall         # восстановить конфиги из резервной копии
 omegonel path | edit       # репозиторий
 ```
+
+Подробно о выключении: [`SHUTDOWN.md`](SHUTDOWN.md).
 
 ## Рабочий стол и тема
 
@@ -39,6 +43,16 @@ omegonel path | edit       # репозиторий
 | `screenshot [area\|screen\|full\|window]` | скриншоты без курсора → буфер и `~/Pictures/Screenshots` (`Print`, `Shift+Print`, `Alt+Print`) |
 | `cliphist-rofi` | история буфера с превью картинок (`Super+V`) |
 | `monbright get\|set N\|up\|down` | яркость монитора по DDC/CI (`set 80` — абсолютное значение) |
+
+## Питание
+
+| Команда | Что делает |
+|---|---|
+| `omegonel-shutdown` | плавно гасит экран/RGB/кулеры и выключает |
+| `omegonel-shutdown --reboot` | то же, но перезагрузка |
+| `omegonel-shutdown --test` | анимация без выключения (проверка) |
+| `omegonel-fade --duration N` | только оверлей затемнения |
+| `omegonel-rgb-fade --duration N` | только плавное гашение OpenRGB |
 
 ## GPU и диагностика
 

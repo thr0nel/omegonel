@@ -1,12 +1,12 @@
 {
     "label" : "shutdown",
-    "action" : "systemctl poweroff",
+    "action" : "sh -c 'omegonel-shutdown || systemctl poweroff'",
     "text" : "S",
     "keybind" : "s"
 }
 {
     "label" : "reboot",
-    "action" : "systemctl reboot",
+    "action" : "sh -c 'omegonel-shutdown --reboot || systemctl reboot'",
     "text" : "R",
     "keybind" : "r"
 }

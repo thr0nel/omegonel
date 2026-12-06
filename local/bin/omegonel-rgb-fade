@@ -1,0 +1,447 @@
+#!/usr/bin/env python3
+# ============================================================================
+#  omegonel-rgb-fade — плавное гашение подсветки через OpenRGB
+# ============================================================================
+#  Работает через локальный SDK-сервер OpenRGB (порт 6742), поэтому кадры
+#  отправляются без повторного поиска устройств. Если сервер не запущен,
+#  пытается поднять его, но не ждёт дольше --server-timeout секунд.
+#
+#  Перед гашением сохраняет профиль OpenRGB с текущими цветами. Если
+#  выключение отменено, omegonel-shutdown вызывает:
+#      omegonel-rgb-fade --restore-state <файл>
+#  и подсветка возвращается к прежнему виду.
+#
+#  Зависимости: openrgb (опционально).
+# ============================================================================
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any
+
+SERVER_HOST = "127.0.0.1"
+SERVER_PORT = 6742
+PROFILE_NAME = "omegonel-shutdown"
+FRAME_INTERVAL = 0.05  # 20 кадров в секунду
+
+
+def log(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
+
+
+def ease_in_out_cubic(t: float) -> float:
+    if t <= 0.0:
+        return 0.0
+    if t >= 1.0:
+        return 1.0
+    if t < 0.5:
+        return 4.0 * t * t * t
+    f = -2.0 * t + 2.0
+    return 1.0 - (f * f * f) / 2.0
+
+
+def boot_wall_time() -> float:
+    try:
+        return time.time() - time.clock_gettime(time.CLOCK_BOOTTIME)
+    except (AttributeError, OSError):
+        return 0.0
+
+
+def state_path_default() -> str:
+    cache = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    return os.path.join(cache, "omegonel", "rgb-restore.json")
+
+
+def config_home() -> str:
+    return os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+
+
+def profile_path(name: str) -> str | None:
+    candidates = [
+        os.path.join(config_home(), "OpenRGB", "profiles", name + ".json"),
+        os.path.expanduser("~/.config/OpenRGB/profiles/" + name + ".json"),
+    ]
+    for path in candidates:
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def server_up() -> bool:
+    try:
+        with socket.create_connection((SERVER_HOST, SERVER_PORT), timeout=0.2):
+            return True
+    except OSError:
+        return False
+
+
+def run_openrgb(args: list[str], timeout: float = 2.0) -> subprocess.CompletedProcess | None:
+    if not OPENRGB:
+        return None
+    try:
+        return subprocess.run(
+            [OPENRGB, *args],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def list_devices() -> list[tuple[int, str]]:
+    if not OPENRGB:
+        return []
+    try:
+        result = subprocess.run(
+            [OPENRGB, "-l"],
+            capture_output=True,
+            text=True,
+            timeout=3.0,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+
+    devices: list[tuple[int, str]] = []
+    for line in result.stdout.splitlines():
+        match = re.match(r"^\s*(\d+):\s+(.*\S)\s*$", line)
+        if match:
+            devices.append((int(match.group(1)), match.group(2)))
+    return devices
+
+
+def ensure_server(start: bool, timeout: float) -> tuple[bool, subprocess.Popen | None]:
+    if server_up():
+        return True, None
+    if not start:
+        return False, None
+
+    log("omegonel-rgb-fade: запускаю OpenRGB SDK-сервер")
+    try:
+        process = subprocess.Popen(
+            [OPENRGB, "--server", "--noautoconnect"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError as exc:
+        log(f"omegonel-rgb-fade: не удалось запустить сервер: {exc}")
+        return False, None
+
+    deadline = time.monotonic() + max(0.0, timeout)
+    while time.monotonic() < deadline:
+        if server_up():
+            # Дадим серверу немного времени, чтобы устройства появились.
+            time.sleep(min(0.4, max(0.0, deadline - time.monotonic())))
+            return True, process
+        if process.poll() is not None:
+            break
+        time.sleep(0.05)
+    return False, process
+
+
+def save_profile() -> str | None:
+    result = run_openrgb(["-sp", PROFILE_NAME], timeout=5.0)
+    if result is None or result.returncode != 0:
+        return None
+    return profile_path(PROFILE_NAME)
+
+
+def load_profile(path: str) -> list[dict[str, Any]]:
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return []
+    controllers = data.get("controllers")
+    return controllers if isinstance(controllers, list) else []
+
+
+def scale_color(value: int, factor: float) -> int:
+    value = int(value) & 0xFFFFFF
+    red = (value >> 16) & 0xFF
+    green = (value >> 8) & 0xFF
+    blue = value & 0xFF
+    return (
+        (int(red * factor) << 16)
+        | (int(green * factor) << 8)
+        | int(blue * factor)
+    )
+
+
+def color_arg(colors: list[int], factor: float) -> str:
+    return ",".join(f"{scale_color(c, factor):06X}" for c in colors)
+
+
+def build_devices(
+    devices: list[tuple[int, str]], controllers: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    result: list[dict[str, Any]] = []
+    for index, name in devices:
+        colors: list[int] = []
+        if index < len(controllers):
+            raw = controllers[index].get("colors")
+            if isinstance(raw, list):
+                colors = [int(c) for c in raw if isinstance(c, (int, float))]
+        method = "color" if colors else "brightness"
+        result.append(
+            {
+                "index": index,
+                "name": name,
+                "method": method,
+                "colors": colors,
+            }
+        )
+    return result
+
+
+def write_state(path: str, state: dict[str, Any]) -> None:
+    directory = os.path.dirname(path)
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(state, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    os.replace(tmp, path)
+
+
+def read_state(path: str) -> dict[str, Any] | None:
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def state_is_current(path: str) -> bool:
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        return False
+    return mtime >= boot_wall_time()
+
+
+def restore_state(path: str, quiet: bool = False) -> int:
+    state = read_state(path)
+    if state is None:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        return 0
+
+    if not OPENRGB:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        return 0
+
+    profile = state.get("profile")
+    if isinstance(profile, str) and profile:
+        result = run_openrgb(["-p", profile], timeout=8.0)
+        if result is not None and result.returncode == 0:
+            if not quiet:
+                log(f"omegonel-rgb-fade: профиль {profile} восстановлен")
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            return 0
+
+    # Запасной путь: вернуть сохранённые цвета/яркость по устройствам.
+    devices = state.get("devices")
+    if isinstance(devices, list):
+        for device in devices:
+            if not isinstance(device, dict):
+                continue
+            index = device.get("index")
+            if not isinstance(index, int):
+                continue
+            if device.get("method") == "color":
+                colors = device.get("colors")
+                if isinstance(colors, list) and colors:
+                    run_openrgb(
+                        ["-d", str(index), "-c", ",".join(f"{int(c):06X}" for c in colors)],
+                        timeout=2.0,
+                    )
+            else:
+                run_openrgb(["-d", str(index), "-b", "100"], timeout=2.0)
+
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+    return 0
+
+
+def apply_device(device: dict[str, Any], factor: float) -> None:
+    index = str(device["index"])
+    if device.get("method") == "color":
+        colors = device.get("colors") or []
+        if colors:
+            run_openrgb(["-d", index, "-c", color_arg(colors, factor)], timeout=1.2)
+            return
+    percent = max(0, min(100, int(round(factor * 100))))
+    run_openrgb(["-d", index, "-b", str(percent)], timeout=1.2)
+
+
+def finish_device(device: dict[str, Any]) -> None:
+    index = str(device["index"])
+    # Цвет в ноль — работает на всех контроллерах.
+    run_openrgb(["-d", index, "-c", "000000"], timeout=1.5)
+    # Если устройство умеет режим Off (например, GPU), выключаем его.
+    run_openrgb(["-d", index, "-m", "Off"], timeout=1.0)
+
+
+def fade(devices: list[dict[str, Any]], duration: float) -> int:
+    if not devices:
+        return 0
+
+    duration = max(0.0, duration)
+    workers = max(1, min(8, len(devices)))
+    executor = ThreadPoolExecutor(max_workers=workers)
+
+    try:
+        start = time.monotonic()
+        while True:
+            elapsed = time.monotonic() - start
+            if duration <= 0:
+                factor = 0.0
+            else:
+                progress = min(1.0, elapsed / duration)
+                factor = ease_in_out_cubic(1.0 - progress)
+            if duration > 0 and elapsed >= duration:
+                break
+
+            futures = [executor.submit(apply_device, device, factor) for device in devices]
+            for future in futures:
+                future.result()
+
+            if duration <= 0:
+                break
+
+            spent = time.monotonic() - start - elapsed
+            remaining = FRAME_INTERVAL - spent
+            if remaining > 0:
+                time.sleep(remaining)
+
+        # Финальный чёрный кадр и Off-режим, если он поддерживается.
+        futures = [executor.submit(finish_device, device) for device in devices]
+        for future in futures:
+            future.result()
+    finally:
+        executor.shutdown(wait=True)
+    return 0
+
+
+OPENRGB: str | None = None
+
+
+def main() -> int:
+    global OPENRGB
+
+    parser = argparse.ArgumentParser(
+        description="Плавное гашение RGB-подсветки через OpenRGB"
+    )
+    parser.add_argument("--duration", type=float, default=2.6)
+    parser.add_argument("--start-server", action="store_true")
+    parser.add_argument("--server-timeout", type=float, default=2.5)
+    parser.add_argument("--state-file", default=state_path_default())
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--restore-state",
+        metavar="FILE",
+        default="",
+        help="восстановить подсветку из файла состояния и выйти",
+    )
+    args = parser.parse_args()
+
+    OPENRGB = shutil.which("openrgb")
+
+    if args.restore_state:
+        return restore_state(args.restore_state)
+
+    if not OPENRGB:
+        log("omegonel-rgb-fade: openrgb не найден, подсветка не меняется")
+        return 0
+
+    # Если остался файл от отменённого выключения в этой же загрузке —
+    # сначала вернём прежние цвета. Файл от прошлой загрузки просто удаляем.
+    if os.path.exists(args.state_file):
+        if state_is_current(args.state_file):
+            log("omegonel-rgb-fade: восстанавливаю подсветку после отмены")
+            restore_state(args.state_file, quiet=True)
+        else:
+            try:
+                os.unlink(args.state_file)
+            except OSError:
+                pass
+
+    ok, _server = ensure_server(args.start_server, args.server_timeout)
+    if not ok:
+        log("omegonel-rgb-fade: SDK-сервер OpenRGB недоступен, пропускаю плавное гашение")
+        return 0
+
+    devices_raw = list_devices()
+    if not devices_raw:
+        # Сервер мог только что стартовать; одна короткая повторная попытка.
+        time.sleep(0.3)
+        devices_raw = list_devices()
+    if not devices_raw:
+        log("omegonel-rgb-fade: OpenRGB не вернул устройств")
+        return 0
+
+    profile = save_profile()
+    controllers = load_profile(profile) if profile else []
+    devices = build_devices(devices_raw, controllers)
+
+    if args.dry_run:
+        for device in devices:
+            log(
+                "dry-run: {index}: {name} -> {method}{count}".format(
+                    index=device["index"],
+                    name=device["name"],
+                    method=device["method"],
+                    count=(
+                        f" ({len(device['colors'])} LEDs)"
+                        if device["method"] == "color"
+                        else ""
+                    ),
+                )
+            )
+        return 0
+
+    state = {
+        "profile": PROFILE_NAME if profile else None,
+        "profile_path": profile,
+        "devices": devices,
+        "created": time.time(),
+    }
+    write_state(args.state_file, state)
+
+    log(
+        "omegonel-rgb-fade: {count} устройств, метод {methods}, {seconds:.1f} с".format(
+            count=len(devices),
+            methods="+".join(sorted({d["method"] for d in devices})),
+            seconds=args.duration,
+        )
+    )
+    return fade(devices, args.duration)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

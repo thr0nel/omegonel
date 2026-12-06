@@ -61,6 +61,8 @@ omegonel — rice Thr0nel / Ωonel
   omegonel commands            Все кастомные команды.
   omegonel gpu                 Краткая информация о GPU (AMD/NVIDIA/Intel).
   omegonel restart             Перезапустить Waybar и Quickshell.
+  omegonel shutdown [флаги]    Плавно выключить (--reboot, --test, --dry-run).
+  omegonel quiet-boot          Тихий загрузчик: убрать текст ядра/systemd.
   omegonel uninstall           Убрать конфиги (с резервной копией).
   omegonel path                Путь к репозиторию.
   omegonel edit                Открыть репозиторий в $EDITOR.
@@ -76,6 +78,8 @@ omegonel — rice Thr0nel / Ωonel
   --config-only       синоним --no-packages
   --update            обновление: конфиги + тема, без пакетов
   --with-rgb          скопировать OpenRGB/devicetheming калибровку
+  --with-shutdown     плавное выключение, PWM-helper и тихий boot
+  --with-plymouth     чёрный Plymouth (включает --with-shutdown)
   --no-chsh           не менять оболочку входа
   --no-tui            без меню/прогресс-бара, обычный вывод
   --clean             удалять лишние файлы
@@ -167,6 +171,29 @@ case "$cmd" in
             (nohup qs -n -d -c desktop >/dev/null 2>&1 &) || true
             echo "omegonel: quickshell (desktop) перезапущен"
         fi
+        ;;
+    shutdown|poweroff|reboot)
+        need_repo
+        fade="$REPO/local/bin/omegonel-shutdown"
+        [[ "$cmd" == "reboot" ]] && set -- --reboot "$@"
+        if [[ -x "$fade" ]]; then
+            exec "$fade" "$@"
+        fi
+        have omegonel-shutdown || die "omegonel-shutdown не найден (переустановите: omegonel install --with-shutdown)"
+        exec omegonel-shutdown "$@"
+        ;;
+    quiet-boot|quiet)
+        need_repo
+        quiet="$REPO/scripts/quiet-shutdown.sh"
+        [[ -f "$quiet" ]] || die "scripts/quiet-shutdown.sh не найден"
+        for arg in "$@"; do
+            [[ "$arg" == "--status" ]] && exec bash "$quiet" "$@"
+        done
+        if (( EUID == 0 )); then
+            exec bash "$quiet" "$@"
+        fi
+        have sudo || die "нужен sudo для изменения командной строки ядра"
+        exec sudo bash "$quiet" "$@"
         ;;
     uninstall|remove)
         run_install --uninstall "$@"

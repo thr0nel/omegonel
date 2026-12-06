@@ -49,7 +49,8 @@ cd ~/storage/omegonel
 * **Только конфиги** — если пакеты уже стоят;
 * **Обновить конфиги** — `git pull` уже сделан, пакеты не трогать;
 * **Dry-run**, **восстановление из бэкапа**, **бэкап**, **диагностика**,
-  **настройки** (`--with-rgb`, `--no-chsh`, `--clean`, `--verbose`) и **выход**.
+  **настройки** (`--with-rgb`, `--with-shutdown`, `--with-plymouth`,
+  `--no-chsh`, `--clean`, `--verbose`) и **выход**.
 
 Флаги сохранены для автоматизации:
 
@@ -59,6 +60,8 @@ cd ~/storage/omegonel
 ./install.sh --dry-run       # посмотреть план
 ./install.sh --update        # после git pull, без пакетов
 ./install.sh --with-rgb      # OpenRGB + калибровка подсветки
+./install.sh --with-shutdown # плавное выключение + тихий boot
+./install.sh --with-plymouth # чёрный экран загрузки (Plymouth)
 ./install.sh --no-chsh       # не делать zsh оболочкой входа
 ./install.sh --uninstall     # восстановить из резервной копии
 ```
@@ -77,6 +80,7 @@ cd ~/storage/omegonel
 | **Яркость** | `monbright` — DDC/CI через `i2ctransfer`, ползунок в Waybar и клавиши `XF86MonBrightness*` |
 | **Тема** | Единый `theme.jsonc` → Waybar, foot, kitty, starship, cava, fastfetch, dunst, Neovim, подсветка железа |
 | **Сессия** | `hypr-session`: watcher, снимок окон и фоновых процессов, вопрос при входе и восстановление после ребута |
+| **Выключение** | `omegonel-shutdown`: плавное затемнение экрана, гашение RGB и PWM-кулеров, тихий boot (`--with-shutdown`) |
 | **Терминалы** | kitty и foot |
 | **GPU** | AMD amdgpu (по умолчанию), NVIDIA/Intel — автоопределение; мониторинг, PCIe-линк, watcher ошибок |
 | **Прочее** | rofi, dunst, wlogout, cava, yazi, neovim (LazyVim), zsh + starship |
@@ -139,6 +143,24 @@ omegonel monitors
 
 ---
 
+## Кинематографичное выключение
+
+С `--with-shutdown` меню `wlogout` и центр управления Quickshell выключают
+машину через `omegonel-shutdown`: экран плавно уходит в чёрный, RGB гаснет,
+PWM-вентиляторы снижают обороты, и только потом вызывается `poweroff`.
+Текстовые логи systemd/ядра на экране убираются параметрами ядра.
+
+```bash
+omegonel shutdown            # плавно выключить
+omegonel shutdown --reboot   # плавно перезагрузить
+omegonel shutdown --test     # проверить анимацию без выключения
+```
+
+Настройки — `~/.config/omegonel/shutdown.conf`. Подробности и ограничения
+(PWM, холодный старт OpenRGB): [`docs/SHUTDOWN.md`](docs/SHUTDOWN.md).
+
+---
+
 ## Команда `omegonel`
 
 ```bash
@@ -153,6 +175,8 @@ omegonel theme on|off|toggle    # тема под обои / статичная
 omegonel accents toggle         # один/два акцента
 omegonel gpu                    # информация о GPU
 omegonel restart                # перезапустить Waybar/Quickshell
+omegonel shutdown [--reboot]    # плавное выключение/перезагрузка
+omegonel quiet-boot             # тихий загрузчик (без текста ядра/systemd)
 omegonel keys                   # таблица кейбиндов
 omegonel commands               # все кастомные команды
 omegonel uninstall              # восстановить конфиги из backup

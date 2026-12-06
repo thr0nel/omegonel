@@ -68,7 +68,9 @@ hl.on("hyprland.start", function()
 	-- сохранение сессии: watcher + вопрос о восстановлении окон
 	hl.exec_cmd(home .. "/.local/bin/hypr-session start")
 	-- подсветка комплектующих (OpenRGB); безопасно пропускается, если нет openrgb
-	hl.exec_cmd("command -v openrgb >/dev/null && { pgrep -f 'openrgb --server' >/dev/null || openrgb --server; }")
+	-- Если user-сервис omegonel-openrgb включён, не поднимаем второй сервер:
+	-- systemd сделает это сам, а лишний процесс занял бы порт 6742.
+	hl.exec_cmd("command -v openrgb >/dev/null && { systemctl --user is-enabled --quiet omegonel-openrgb.service 2>/dev/null || pgrep -f 'openrgb --server' >/dev/null || openrgb --server; }")
 	-- подсветка комплектующих применяется в hyprquickpaper/commands.sh
 	-- командой devicetheming restore (после смены/восстановления обоев)
 end)
@@ -359,6 +361,13 @@ hl.layer_rule({
 hl.layer_rule({
 	match = { namespace = "lang-overlay" },
 	order = -100,
+})
+
+-- Кинематографичное выключение: чёрный оверлей должен быть выше ВСЕХ
+-- остальных overlay-поверхностей (Quickshell, lang-overlay и т.п.).
+hl.layer_rule({
+	match = { namespace = "omegonel-shutdown" },
+	order = -1000,
 })
 
 -- Не давать приложениям таскать/ресайзить окно за собственный заголовок (CSD)

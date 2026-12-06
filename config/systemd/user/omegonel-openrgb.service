@@ -1,0 +1,15 @@
+[Unit]
+Description=OpenRGB SDK server (omegonel)
+Documentation=https://github.com/thr0nel/omegonel
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/openrgb --server --noautoconnect
+Restart=on-failure
+RestartSec=3
+Nice=10
+
+[Install]
+WantedBy=default.target

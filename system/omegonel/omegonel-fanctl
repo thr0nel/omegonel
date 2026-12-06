@@ -1,0 +1,301 @@
+#!/usr/bin/env bash
+# ============================================================================
+#  omegonel-fanctl — плавное снижение PWM вентиляторов (root helper)
+# ============================================================================
+#  Ставится в /usr/local/lib/omegonel/omegonel-fanctl (root:root 0755).
+#  Пользователь получает право запускать только `fade` и `restore` без
+#  пароля через /etc/sudoers.d/omegonel-shutdown.
+#
+#  Команды:
+#      omegonel-fanctl status          показать найденные PWM-каналы
+#      omegonel-fanctl fade            плавно снизить обороты за 3 с
+#      omegonel-fanctl stop            прервать fade и вернуть значения
+#      omegonel-fanctl restore         вернуть исходные значения
+#      omegonel-fanctl restore --boot  включить автоматический режим (enable=2)
+#
+#  Безопасность: перед изменением сохраняет pwm*_enable и pwm в /run.
+#  systemd-юнит omegonel-fan-restore.service при каждой загрузке выставляет
+#  pwm*_enable=2, даже если предыдущее выключение было прервано.
+# ============================================================================
+set -uo pipefail
+
+SYSFS="${OMEGONEL_HWMON_DIR:-/sys/class/hwmon}"
+STATE_DIR="${OMEGONEL_FAN_STATE_DIR:-/run/omegonel-fanctl}"
+STATE_FILE="$STATE_DIR/state"
+STOP_FILE="$STATE_DIR/stop"
+DURATION="${OMEGONEL_FAN_DURATION:-3.0}"
+MIN_PWM="${OMEGONEL_FAN_MIN_PWM:-0}"
+DRY_RUN=0
+BOOT=0
+
+# Каналы, которые управляют подсветкой/дисплеем, а не вентиляторами.
+DISPLAY_HWMON_RE='^(amdgpu|nvidia|nouveau|radeon|i915|xe|acpi_video0|acpi_video1|backlight|intel_backlight)$'
+
+usage() {
+    cat <<'EOF'
+omegonel-fanctl — управление PWM вентиляторами
+
+  status          список найденных каналов и текущих значений
+  fade            плавно снизить pwm до минимума за 3 секунды
+  restore         вернуть сохранённые значения (или auto при --boot)
+  restore --boot  pwm*_enable=2 для всех каналов (вызывается из systemd)
+
+Опции:
+  --duration N    длительность fade в секундах (по умолчанию 3)
+  --min N         конечное значение pwm (по умолчанию 0)
+  --dry-run       только показать, что будет сделано
+EOF
+}
+
+die() { printf 'omegonel-fanctl: %s\n' "$*" >&2; exit 1; }
+warn() { printf 'omegonel-fanctl: %s\n' "$*" >&2; }
+
+require_root() {
+    (( DRY_RUN )) && return 0
+    if (( EUID != 0 )); then
+        die "нужны права root (sudo /usr/local/lib/omegonel/omegonel-fanctl $*)"
+    fi
+}
+
+is_display_hwmon() {
+    [[ "$1" =~ $DISPLAY_HWMON_RE ]]
+}
+
+# Глобальные массивы, заполняются collect_pwms.
+PWM_PATHS=()
+PWM_ENABLES=()
+PWM_FANS=()
+PWM_NAMES=()
+
+collect_pwms() {
+    PWM_PATHS=()
+    PWM_ENABLES=()
+    PWM_FANS=()
+    PWM_NAMES=()
+
+    local hw name pwm base enable fan
+    for hw in "$SYSFS"/hwmon*; do
+        [[ -d "$hw" ]] || continue
+        name="$(cat "$hw/name" 2>/dev/null || echo "?")"
+        is_display_hwmon "$name" && continue
+
+        for pwm in "$hw"/pwm[0-9]*; do
+            [[ -e "$pwm" ]] || continue
+            base="${pwm##*/}"
+            enable="$hw/${base}_enable"
+            fan="$hw/${base/pwm/fan}_input"
+            # Канал без enable и без fan_input скорее всего не вентилятор.
+            [[ -e "$enable" || -e "$fan" ]] || continue
+
+            PWM_PATHS+=("$pwm")
+            PWM_ENABLES+=("$enable")
+            PWM_FANS+=("$fan")
+            PWM_NAMES+=("$name")
+        done
+    done
+}
+
+read_int() {
+    local file="$1"
+    [[ -r "$file" ]] || { printf ''; return 0; }
+    cat "$file" 2>/dev/null || printf ''
+}
+
+write_int() {
+    local file="$1" value="$2"
+    [[ -e "$file" ]] || return 0
+    if (( DRY_RUN )); then
+        printf '  [dry-run] %s <- %s\n' "$file" "$value"
+        return 0
+    fi
+    if ! printf '%s' "$value" >"$file" 2>/dev/null; then
+        warn "не удалось записать $value в $file"
+        return 1
+    fi
+    return 0
+}
+
+save_state() {
+    (( DRY_RUN )) && return 0
+    mkdir -p "$STATE_DIR" 2>/dev/null || { warn "не удалось создать $STATE_DIR"; return 1; }
+    chmod 700 "$STATE_DIR" 2>/dev/null || true
+
+    local i pwm enable name enable_value pwm_value
+    : >"$STATE_FILE"
+    for i in "${!PWM_PATHS[@]}"; do
+        pwm="${PWM_PATHS[$i]}"
+        enable="${PWM_ENABLES[$i]}"
+        name="${PWM_NAMES[$i]}"
+        enable_value="$(read_int "$enable")"
+        pwm_value="$(read_int "$pwm")"
+        printf '%s\t%s\t%s\t%s\n' "$pwm" "${enable_value:-none}" "${pwm_value:-none}" "$name" >>"$STATE_FILE"
+    done
+}
+
+restore_saved_state() {
+    [[ -f "$STATE_FILE" ]] || return 1
+
+    local pwm enable_value pwm_value name
+    while IFS=$'\t' read -r pwm enable_value pwm_value name; do
+        [[ -n "$pwm" ]] || continue
+        if [[ "$pwm_value" != "none" ]]; then
+            write_int "$pwm" "$pwm_value" || true
+        fi
+        if [[ "$enable_value" != "none" ]]; then
+            local enable="${pwm}_enable"
+            write_int "$enable" "$enable_value" || true
+        fi
+    done <"$STATE_FILE"
+
+    (( DRY_RUN )) || rm -f "$STATE_FILE" "$STOP_FILE"
+    return 0
+}
+
+restore_auto() {
+    local i enable
+    for i in "${!PWM_ENABLES[@]}"; do
+        enable="${PWM_ENABLES[$i]}"
+        [[ -e "$enable" ]] || continue
+        # 2 = автоматический режим контроллера. Это безопасное состояние
+        # после перезагрузки и после отменённого выключения.
+        write_int "$enable" 2 || true
+    done
+    (( DRY_RUN )) || rm -f "$STATE_FILE" "$STOP_FILE"
+}
+
+cmd_status() {
+    collect_pwms
+    if (( ${#PWM_PATHS[@]} == 0 )); then
+        printf 'PWM-каналы вентиляторов не найдены (%s)\n' "$SYSFS"
+        return 0
+    fi
+
+    printf '%-10s %-6s %-6s %-6s %s\n' "hwmon" "pwm" "enable" "fan" "путь"
+    local i name pwm enable fan pwm_value enable_value fan_value
+    for i in "${!PWM_PATHS[@]}"; do
+        name="${PWM_NAMES[$i]}"
+        pwm="${PWM_PATHS[$i]}"
+        enable="${PWM_ENABLES[$i]}"
+        fan="${PWM_FANS[$i]}"
+        pwm_value="$(read_int "$pwm")"
+        enable_value="$(read_int "$enable")"
+        fan_value="$(read_int "$fan")"
+        printf '%-10s %-6s %-6s %-6s %s\n' \
+            "$name" "${pwm_value:-?}" "${enable_value:-?}" "${fan_value:-?}" "$pwm"
+    done
+}
+
+cmd_fade() {
+    require_root fade
+    collect_pwms
+    if (( ${#PWM_PATHS[@]} == 0 )); then
+        printf 'omegonel-fanctl: PWM-каналы не найдены — нечего менять\n'
+        return 0
+    fi
+
+    save_state || true
+    (( DRY_RUN )) || rm -f "$STOP_FILE"
+
+    local i pwm enable
+    for i in "${!PWM_PATHS[@]}"; do
+        pwm="${PWM_PATHS[$i]}"
+        enable="${PWM_ENABLES[$i]}"
+        # Переводим канал в ручной режим только если он вообще управляемый.
+        [[ -e "$enable" ]] && write_int "$enable" 1 || true
+    done
+
+    # Запоминаем стартовые значения: на каждом шаге умножаем именно их,
+    # а не уже уменьшенное значение (иначе затухание было бы экспоненциальным).
+    local -a original=()
+    for i in "${!PWM_PATHS[@]}"; do
+        original[i]="$(read_int "${PWM_PATHS[$i]}")"
+    done
+
+    local steps
+    steps="$(awk -v d="$DURATION" 'BEGIN { s = int(d * 20); if (s < 1) s = 1; print s }')"
+
+    # При прерывании возвращаем исходные значения, чтобы не оставить
+    # вентиляторы на нуле, если выключение отменили.
+    trap 'restore_saved_state || true; exit 130' INT TERM
+
+    local step factor value current
+    for ((step = 0; step <= steps; step++)); do
+        if [[ -f "$STOP_FILE" ]]; then
+            trap - INT TERM
+            restore_saved_state || true
+            printf 'omegonel-fanctl: fade остановлен, значения восстановлены\n'
+            return 0
+        fi
+        factor="$(awk -v s="$steps" -v i="$step" 'BEGIN { printf "%.6f", 1 - (i / s) }')"
+        for i in "${!PWM_PATHS[@]}"; do
+            pwm="${PWM_PATHS[$i]}"
+            current="${original[$i]:-}"
+            [[ "$current" =~ ^[0-9]+$ ]] || continue
+            value="$(awk -v p="$current" -v f="$factor" -v m="$MIN_PWM" \
+                'BEGIN { v = int(p * f); if (v < m) v = m; print v }')"
+            write_int "$pwm" "$value" || true
+        done
+        sleep 0.05
+    done
+
+    # Гарантированный минимум в конце.
+    for i in "${!PWM_PATHS[@]}"; do
+        write_int "${PWM_PATHS[$i]}" "$MIN_PWM" || true
+    done
+
+    trap - INT TERM
+    printf 'omegonel-fanctl: обороты снижены (%d каналов)\n' "${#PWM_PATHS[@]}"
+}
+
+cmd_stop() {
+    require_root stop
+    mkdir -p "$STATE_DIR" 2>/dev/null || true
+    (( DRY_RUN )) || : >"$STOP_FILE"
+    printf 'omegonel-fanctl: запрошена остановка fade\n'
+}
+
+cmd_restore() {
+    require_root restore
+    collect_pwms
+    (( DRY_RUN )) || rm -f "$STOP_FILE"
+
+    if (( BOOT )); then
+        restore_auto
+        printf 'omegonel-fanctl: автоматический режим включён (%d каналов)\n' "${#PWM_PATHS[@]}"
+        return 0
+    fi
+
+    if restore_saved_state; then
+        printf 'omegonel-fanctl: исходные значения восстановлены\n'
+    else
+        restore_auto
+        printf 'omegonel-fanctl: сохранённого состояния нет, включён auto\n'
+    fi
+}
+
+main() {
+    local command="${1:-status}"
+    shift || true
+
+    while (( $# )); do
+        case "$1" in
+            --duration) DURATION="${2:-3.0}"; shift 2 ;;
+            --min) MIN_PWM="${2:-0}"; shift 2 ;;
+            --dry-run) DRY_RUN=1; shift ;;
+            --boot) BOOT=1; shift ;;
+            -h|--help) usage; exit 0 ;;
+            *) die "неизвестный аргумент: $1" ;;
+        esac
+    done
+
+    case "$command" in
+        status) cmd_status ;;
+        fade) cmd_fade ;;
+        stop) cmd_stop ;;
+        restore) cmd_restore ;;
+        help|-h|--help) usage ;;
+        *) usage >&2; exit 2 ;;
+    esac
+}
+
+main "$@"

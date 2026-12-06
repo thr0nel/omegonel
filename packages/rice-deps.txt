@@ -97,5 +97,14 @@ ttf-firacode-nerd
 ttf-nerd-fonts-symbols
 papirus-icon-theme
 
+# --- кинематографичное выключение (--with-shutdown) ----------------------
+# GTK3-оверлей для плавного затемнения экрана (gtk-layer-shell).
+gtk3
+python-gobject
+gtk-layer-shell
+
 # --- опционально: подсветка ----------------------------------------------
 # openrgb
+
+# --- опционально: чёрный экран загрузки (--with-plymouth) ----------------
+# plymouth

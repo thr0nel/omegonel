@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=omegonel-black
+Description=Minimal black splash for omegonel
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/omegonel-black
+ScriptFile=/usr/share/plymouth/themes/omegonel-black/omegonel-black.script

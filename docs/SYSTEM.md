@@ -17,6 +17,7 @@
 | Прошивка | `linux-firmware`, `linux-firmware-amdgpu` |
 | Мониторы | генерируются в `~/.config/hypr/monitors.lua` |
 | Подсветка | опционально `--with-rgb` (OpenRGB) |
+| Выключение | опционально `--with-shutdown` (оверлей, PWM, тихий boot) |
 
 Установщик определяет вендора сам:
 `gpu-common.sh` читает `DRIVER=` из sysfs (`amdgpu`, `nvidia`, `i915`, `xe`).
@@ -76,10 +77,21 @@ GPU id ... (AMD Radeon ...): driverName = radv
 На новом железе включайте его только если действительно управляете
 подсветкой через OpenRGB и понимаете риск.
 
+С `--with-shutdown` установщик добавляет в командную строку ядра
+`quiet loglevel=0 systemd.show_status=false rd.udev.log_level=0` и
+пересобирает UKI/GRUB. Это убирает текст systemd и ядра с экрана загрузки и
+выключения; параметры вступают в силу после перезагрузки. Повторно:
+
+```bash
+omegonel quiet-boot --status
+omegonel quiet-boot --apply   # попросит пароль sudo
+```
+
 ## Сервисы
 
-Установщик ставит пакеты, но **не включает** системные сервисы автоматически.
-После установки проверьте:
+Установщик ставит пакеты, но **не включает** чужие системные сервисы
+автоматически. Свои сервисы omegonel включает только по флагам
+(`--with-shutdown`, `--with-rgb`). После установки проверьте:
 
 ```bash
 systemctl status NetworkManager
@@ -93,7 +105,11 @@ systemctl --user status pipewire wireplumber
 * `sddm` или другой DM;
 * `pipewire`, `pipewire-pulse`, `wireplumber`;
 * `bluetooth` (если нужен);
-* `fstrim.timer`.
+* `fstrim.timer`;
+* `omegonel-fan-restore.service` — с `--with-shutdown`, выставляет
+  `pwm*_enable=2` при каждой загрузке;
+* `systemctl --user status omegonel-openrgb` — с `--with-rgb`, держит
+  OpenRGB SDK-сервер готовым для плавного гашения подсветки.
 
 ## Вход в систему
 

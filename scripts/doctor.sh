@@ -110,6 +110,65 @@ if command -v hypr-session >/dev/null; then
     hypr-session status 2>/dev/null | sed 's/^/      /'
 fi
 
+hdr "Кинематографичное выключение"
+for c in omegonel-shutdown omegonel-fade omegonel-rgb-fade; do
+    if command -v "$c" >/dev/null 2>&1; then ok "$c"; else warn "$c не найден (--with-shutdown)"; fi
+done
+if [[ -x /usr/local/lib/omegonel/omegonel-fanctl ]]; then
+    ok "fan helper установлен"
+else
+    warn "fan helper не установлен (./install.sh --update --with-shutdown)"
+fi
+if sudo -n -l /usr/local/lib/omegonel/omegonel-fanctl fade >/dev/null 2>&1; then
+    ok "sudoers: PWM fade без пароля"
+else
+    warn "нет sudoers-правила для PWM fade"
+fi
+pwm_count=0
+for hw in /sys/class/hwmon/hwmon*; do
+    [[ -d "$hw" ]] || continue
+    case "$(cat "$hw/name" 2>/dev/null || true)" in
+        amdgpu|nvidia|nouveau|radeon|i915|xe|acpi_video*|*backlight*) continue ;;
+    esac
+    for pwm in "$hw"/pwm[0-9]*; do
+        [[ -e "$pwm" ]] && pwm_count=$((pwm_count + 1))
+    done
+done
+if (( pwm_count )); then
+    ok "PWM-каналы: $pwm_count"
+else
+    warn "PWM-каналы не найдены — вентиляторы на этой машине не управляются"
+fi
+if [[ -f "$CONFIG_HOME/omegonel/shutdown.conf" ]]; then
+    ok "omegonel/shutdown.conf"
+else
+    warn "omegonel/shutdown.conf нет (переустановите конфиги)"
+fi
+if command -v openrgb >/dev/null 2>&1; then
+    if systemctl --user is-active --quiet omegonel-openrgb.service 2>/dev/null; then
+        ok "OpenRGB SDK-сервер запущен"
+    elif systemctl --user is-enabled --quiet omegonel-openrgb.service 2>/dev/null; then
+        warn "OpenRGB SDK-сервер включён, но не запущен (systemctl --user start omegonel-openrgb)"
+    else
+        warn "user-сервис OpenRGB не включён"
+    fi
+fi
+if [[ -r /etc/kernel/cmdline ]]; then
+    if grep -qE '(^| )loglevel=0( |$)' /etc/kernel/cmdline; then
+        if grep -qE '(^| )loglevel=0( |$)' /proc/cmdline; then
+            ok "тихий boot активен"
+        else
+            warn "тихий boot задан в /etc/kernel/cmdline — нужна перезагрузка"
+        fi
+    else
+        warn "тихий boot не настроен (omegonel quiet-boot --apply)"
+    fi
+elif [[ -r /etc/default/grub ]] && grep -qE 'loglevel=0' /etc/default/grub; then
+    ok "тихий boot задан в GRUB"
+else
+    warn "тихий boot не настроен (omegonel quiet-boot --apply)"
+fi
+
 hdr "Итог"
 if (( FAIL )); then
     bad "проблем: $FAIL (см. ✗ выше)"
