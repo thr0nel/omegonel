@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Restores the Firefox DevTools Inspector shortcut Ctrl+Shift+C.
+# Must be run as root: sudo ~/.local/bin/firefox-restore-ctrl-shift-c
+set -euo pipefail
+
+FFDIR="${FFDIR:-/usr/lib/firefox}"
+PREFDIR="$FFDIR/defaults/pref"
+CFG="$FFDIR/firefox.cfg"
+AUTOCFG="$PREFDIR/autoconfig.js"
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "Run as root: sudo $0" >&2
+  exit 1
+fi
+
+rm -f "$CFG" "$AUTOCFG"
+
+# Restore any files that existed before the tweak was installed.
+for f in "$AUTOCFG" "$CFG"; do
+  if [ -e "$f.bak.ctrlshiftc" ]; then
+    mv -f "$f.bak.ctrlshiftc" "$f"
+  fi
+done
+
+echo "OK: autoconfig removed; Ctrl+Shift+C will work again after Firefox restart."

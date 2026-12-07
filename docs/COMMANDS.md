@@ -38,6 +38,8 @@ omegonel path | edit       # репозиторий
 ```
 
 Подробно о выключении: [`SHUTDOWN.md`](SHUTDOWN.md).
+Твики Firefox: [`FIREFOX.md`](FIREFOX.md). Диагностика зависаний:
+[`FREEZE.md`](FREEZE.md).
 
 ## Рабочий стол и тема
 
@@ -55,6 +57,7 @@ omegonel path | edit       # репозиторий
 | `monbright internal\|external ...` | выбрать источник яркости явно |
 | `kbdbright get\|set N\|up\|down\|toggle\|off\|max` | подсветка клавиатуры (ASUS и другие) |
 | `touchpad-toggle [on\|off\|status]` | включить/выключить тачпад в Hyprland |
+| `firefox-no-ctrl-shift-c` / `firefox-restore-ctrl-shift-c` | убрать/вернуть `Ctrl+Shift+C` у DevTools (root) |
 
 ## Питание и железо
 
@@ -80,6 +83,7 @@ omegonel path | edit       # репозиторий
 | `gpu-link` | проверка ширины PCIe-линка (x16/x8/x4) |
 | `gpu-watch` | watcher журнала ядра: amdgpu/NVIDIA ошибки + снимок в `~/gpu-hangs/` |
 | `gpu-crash-report` | отчёт по предыдущему загружению (AMD GPU reset / NVIDIA Xid) |
+| `freeze-report` | отчёт после зависания: reset reason, journal, pstore, датчики |
 | `upgrade-kernel` | обновление ядра и GPU-драйверов (AMD/NVIDIA) |
 | `rgb-setup` | разовая настройка I2C/SMBus и OpenRGB (root) |
 | `setup-swap` | swap-файл + systemd-юнит (root) |

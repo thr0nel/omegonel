@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Отчёт после зависания. Запускать после перезагрузки: freeze-report
+# Соберёт reset reason, хвост журнала предыдущей загрузки и содержимое pstore.
+set -u
+OUT="$HOME/freeze-report-$(date +%Y%m%d-%H%M%S).txt"
+exec > >(tee "$OUT") 2>&1
+
+echo "Отчёт: $OUT"
+echo
+echo "=== boot list ==="
+journalctl --list-boots | tail -6
+
+echo
+echo "=== reset reason (текущая загрузка) ==="
+journalctl -b 0 -k --no-pager | grep -A2 'Previous system reset reason' || true
+
+echo
+echo "=== предыдущая загрузка: kernel warning/error (tail) ==="
+journalctl -b -1 -k -p warning --no-pager 2>/dev/null | tail -120 || true
+
+echo
+echo "=== предыдущая загрузка: последние 120 строк ==="
+journalctl -b -1 --no-pager 2>/dev/null | tail -120 || true
+
+echo
+echo "=== pstore ==="
+sudo ls -la /sys/fs/pstore 2>&1 || true
+sudo ls -la /var/lib/systemd/pstore 2>&1 || true
+sudo sh -c 'for f in /sys/fs/pstore/* /var/lib/systemd/pstore/*; do [ -f "$f" ] && { echo "--- $f ---"; cat "$f"; }; done' 2>&1 || true
+
+echo
+echo "=== cmdline ==="
+cat /proc/cmdline
+
+echo
+echo "=== pstore_disable (N = pstore включён) ==="
+cat /sys/module/efi_pstore/parameters/pstore_disable 2>&1 || true
+
+echo
+echo "=== sensors ==="
+sensors 2>/dev/null || true
+
+echo
+echo "=== done ==="

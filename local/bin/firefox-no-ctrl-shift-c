@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Removes ONLY the Firefox DevTools Inspector shortcut Ctrl+Shift+C.
+# All other DevTools shortcuts (F12, Ctrl+Shift+I, etc.) keep working.
+# Must be run as root: sudo ~/.local/bin/firefox-no-ctrl-shift-c
+set -euo pipefail
+
+FFDIR="${FFDIR:-/usr/lib/firefox}"
+PREFDIR="$FFDIR/defaults/pref"
+CFG="$FFDIR/firefox.cfg"
+AUTOCFG="$PREFDIR/autoconfig.js"
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "Run as root: sudo $0" >&2
+  exit 1
+fi
+
+if [ ! -d "$FFDIR" ]; then
+  echo "Firefox install dir not found: $FFDIR" >&2
+  exit 1
+fi
+
+mkdir -p "$PREFDIR"
+
+for f in "$AUTOCFG" "$CFG"; do
+  if [ -e "$f" ] && [ ! -e "$f.bak.ctrlshiftc" ]; then
+    cp -a "$f" "$f.bak.ctrlshiftc"
+  fi
+done
+
+cat > "$AUTOCFG" <<'EOF'
+// Firefox autoconfig bootstrap: remove only the DevTools Ctrl+Shift+C shortcut
+pref("general.config.filename", "firefox.cfg");
+pref("general.config.obscure_value", 0);
+pref("general.config.sandbox_enabled", false);
+EOF
+
+cat > "$CFG" <<'EOF'
+// Remove only the DevTools Inspector shortcut (Ctrl+Shift+C).
+// First line is intentionally a comment: Firefox skips it.
+(function () {
+  try {
+    const obs = Cc["@mozilla.org/observer-service;1"].getService(
+      Ci.nsIObserverService
+    );
+
+    function stripInspectorKey(win) {
+      try {
+        const doc = win.document;
+        if (!doc) {
+          return;
+        }
+        const remove = () => {
+          for (const id of ["key_inspector", "key_inspectorMac"]) {
+            const el = doc.getElementById(id);
+            if (el) {
+              el.remove();
+            }
+          }
+        };
+        remove();
+        let tries = 0;
+        const timer = win.setInterval(() => {
+          remove();
+          if (++tries >= 20) {
+            win.clearInterval(timer);
+          }
+        }, 500);
+      } catch (e) {}
+    }
+
+    obs.addObserver(
+      {
+        observe(subject, topic) {
+          if (topic === "browser-delayed-startup-finished" && subject) {
+            try {
+              subject.setTimeout(() => stripInspectorKey(subject), 0);
+            } catch (e) {}
+          }
+        },
+      },
+      "browser-delayed-startup-finished",
+      false
+    );
+  } catch (e) {}
+})();
+EOF
+
+chmod 644 "$AUTOCFG" "$CFG"
+
+echo "OK: Ctrl+Shift+C (Inspector) will be removed after Firefox restart."
+echo "Other DevTools shortcuts are untouched."
