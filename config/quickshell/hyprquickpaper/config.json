@@ -7,7 +7,7 @@
     "cache_batch_size": 20,
     "image_extensions": "jpg,jpeg,png,webp,gif",
     "video_extensions": "mp4,webm,mkv,mov,m4v",
-    "mpv_options": "no-audio loop hwdec=auto panscan=1.0",
-    "mpvpaper_flags": "-p -a full",
+    "mpv_options": "no-audio loop hwdec=auto panscan=1.0 vf=fps=24",
+    "mpvpaper_flags": "-s -a full",
     "restore_on_login": true
 }

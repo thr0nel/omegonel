@@ -87,38 +87,57 @@ cpu_pct="$(cpu_usage)"
 # AMD (amdgpu) читается напрямую из sysfs — это самый дешёвый способ.
 # Для NVIDIA используется nvidia-smi, для Intel/прочих — nvtop, если есть.
 GPU_CACHE="$STATE_DIR/gpu_pct"
-GPU_TTL=5   # секунд: waybar дергает скрипт раз в секунду, GPU — раз в 5 с
+GPU_TEMP_CACHE="$STATE_DIR/gpu_temp"
+GPU_TTL=5   # секунд: waybar дергает скрипт раз в 2 с, GPU — раз в 5 с
 
+# Кэш хранит «эпоха + значение». EPOCHSECONDS — встроенная переменная bash,
+# поэтому date/stat больше не запускаются на каждом обновлении.
+now=${EPOCHSECONDS:-$(date +%s)}
 gpu_pct=""
 if [ -f "$GPU_CACHE" ]; then
-    now=$(date +%s)
-    mtime=$(stat -c %Y "$GPU_CACHE" 2>/dev/null || echo 0)
-    if [ $((now - mtime)) -lt "$GPU_TTL" ]; then
-        gpu_pct="$(cat "$GPU_CACHE" 2>/dev/null)"
+    { read -r c_epoch; read -r c_val; } < "$GPU_CACHE" 2>/dev/null || true
+    if [[ "${c_epoch:-}" =~ ^[0-9]+$ && "${c_val:-}" =~ ^[0-9]+$ ]] \
+        && [ $((now - c_epoch)) -lt "$GPU_TTL" ]; then
+        gpu_pct="$c_val"
     fi
 fi
 if [ -z "$gpu_pct" ]; then
     gpu_pct="$(gpu_busy 2>/dev/null || true)"
-    [ -n "$gpu_pct" ] && printf '%s\n' "$gpu_pct" > "$GPU_CACHE"
+    [ -n "$gpu_pct" ] && printf '%s\n%s\n' "$now" "$gpu_pct" > "$GPU_CACHE"
 fi
 [ -n "$gpu_pct" ] || gpu_pct=0
 
 # ---------------------------------------------------------------- RAM -------
-read -r mem_total mem_avail < <(
-    awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} END{print t, a}' /proc/meminfo
-)
+# Читаем /proc/meminfo встроенным read: без awk и без лишних процессов.
+mem_total=0
+mem_avail=0
+while read -r key val _; do
+    case "$key" in
+        MemTotal:) mem_total=$val ;;
+        MemAvailable:)
+            mem_avail=$val
+            [ "$mem_total" -gt 0 ] && break
+            ;;
+    esac
+done < /proc/meminfo
 mem_pct=$(((100 * (mem_total - mem_avail) + mem_total / 2) / mem_total))
-mem_used="$(awk -v t="$mem_total" -v a="$mem_avail" 'BEGIN{printf "%.1f", (t-a)/1048576}')"
-mem_total_gib="$(awk -v t="$mem_total" 'BEGIN{printf "%.1f", t/1048576}')"
+# Один знак после запятой — целочисленной арифметикой, без awk.
+mem_used_t10=$(((mem_total - mem_avail) * 10 / 1024))
+mem_total_t10=$((mem_total * 10 / 1048576))
+mem_used="$(printf '%d.%d' $((mem_used_t10 / 10)) $((mem_used_t10 % 10)))"
+mem_total_gib="$(printf '%d.%d' $((mem_total_t10 / 10)) $((mem_total_t10 % 10)))"
 
 # ---------------------------------------------------------- TEMPERATURE -----
 temp=""
 for hw in /sys/class/hwmon/hwmon*; do
     [ -e "$hw" ] || continue
-    case "$(cat "$hw/name" 2>/dev/null)" in
+    hw_name=""
+    read -r hw_name < "$hw/name" 2>/dev/null || continue
+    case "$hw_name" in
         k10temp | coretemp | zenpower)
             if [ -r "$hw/temp1_input" ]; then
-                t="$(cat "$hw/temp1_input" 2>/dev/null)" || t=""
+                t=""
+                read -r t < "$hw/temp1_input" 2>/dev/null || t=""
                 if [ -n "$t" ]; then
                     temp=$((t / 1000))
                     break
@@ -129,12 +148,25 @@ for hw in /sys/class/hwmon/hwmon*; do
 done
 # Резервный вариант на случай нестандартного имени сенсора
 if [ -z "$temp" ] && [ -r /sys/class/hwmon/hwmon5/temp1_input ]; then
-    temp=$(($(cat /sys/class/hwmon/hwmon5/temp1_input) / 1000))
+    read -r t < /sys/class/hwmon/hwmon5/temp1_input 2>/dev/null || t=""
+    [ -n "$t" ] && temp=$((t / 1000))
 fi
 [ -n "$temp" ] || temp="--"
 
 # Температура GPU — показываем в подсказке; на AMD берётся из hwmon amdgpu.
-gpu_t="$(gpu_temp 2>/dev/null || true)"
+# Кэшируем на 5 секунд, как и загрузку GPU.
+gpu_t=""
+if [ -f "$GPU_TEMP_CACHE" ]; then
+    { read -r c_epoch; read -r c_val; } < "$GPU_TEMP_CACHE" 2>/dev/null || true
+    if [[ "${c_epoch:-}" =~ ^[0-9]+$ && "${c_val:-}" =~ ^-?[0-9]+$ ]] \
+        && [ $((now - c_epoch)) -lt "$GPU_TTL" ]; then
+        gpu_t="$c_val"
+    fi
+fi
+if [ -z "$gpu_t" ]; then
+    gpu_t="$(gpu_temp 2>/dev/null || true)"
+    [ -n "$gpu_t" ] && printf '%s\n%s\n' "$now" "$gpu_t" > "$GPU_TEMP_CACHE"
+fi
 [ -n "$gpu_t" ] || gpu_t="--"
 
 # Цвет иконки и текста температуры
@@ -185,8 +217,10 @@ TEMP ${temp}°C
 ${toggle_hint}
 ПКМ — ночной режим"
 
-jq -cn \
-    --arg text "$text" \
-    --arg tooltip "$tooltip" \
-    --arg class "$class" \
-    '{text: $text, tooltip: $tooltip, class: $class}'
+# JSON собираем сами: jq запускался каждый раз (лишний процесс в секунду).
+esc_text="${text//\\/\\\\}"
+esc_text="${esc_text//\"/\\\"}"
+esc_tip="${tooltip//\\/\\\\}"
+esc_tip="${esc_tip//\"/\\\"}"
+esc_tip="${esc_tip//$'\n'/\\n}"
+printf '{"text":"%s","tooltip":"%s","class":"%s"}\n' "$esc_text" "$esc_tip" "$class"

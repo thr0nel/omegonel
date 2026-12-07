@@ -177,6 +177,32 @@ Scope {
         }
     }
 
+    // Кэш состояния для индикатора Waybar.
+    // Раньше notifications.sh каждую секунду запускал `qs ipc` (это ~45 мс
+    // CPU), теперь он просто читает этот файл, а обновление приходит
+    // по сигналу RTMIN+9 сразу после изменения.
+    Process {
+        id: stateWriter
+
+        property string statePath: (Quickshell.env("XDG_CACHE_HOME")
+            || (Quickshell.env("HOME") + "/.cache")) + "/waybar/notifications.state"
+    }
+
+    function writeState() {
+        // Команду собираем в момент изменения: binding на command
+        // успевал запустить процесс со старым значением paused.
+        stateWriter.running = false
+        stateWriter.command = ["bash", "-c",
+            "printf '%s\\n%s\\n' \"$1\" \"$2\" > \"$3\"; pkill -RTMIN+9 -x waybar 2>/dev/null || true",
+            "notifications-state", String(root.history.length),
+            root.paused ? "1" : "0", stateWriter.statePath]
+        stateWriter.running = true
+    }
+
+    onHistoryChanged: writeState()
+    onPausedChanged: writeState()
+    Component.onCompleted: writeState()
+
     Timer {
         interval: 50
         repeat: true
@@ -194,6 +220,11 @@ Scope {
         function clear(): void { root.clearAll() }
         function count(): int { return root.history.length }
         function paused(): bool { return root.paused }
+        // Один запрос для Waybar: "количество признак_паузы" (0/1).
+        // Экономит второй запуск `qs ipc` каждые пару секунд.
+        function status(): string {
+            return root.history.length + " " + (root.paused ? "1" : "0")
+        }
     }
 
     // ------------------------------------------------------------------

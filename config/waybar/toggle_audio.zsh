@@ -3,6 +3,11 @@
 # Переключатель вывода звука: наушники <-> колонка.
 # Устройства ищутся по стабильному фрагменту имени (node.name), а не по
 # числовым id: в PipeWire id меняются при каждой перезагрузке/переподключении.
+#
+# Оптимизация: для отрисовки иконки теперь достаточно одного
+# `pactl get-default-sink` и сравнения имени с шаблоном. Полный перебор
+# sink'ов (pactl list short sinks) выполняется только по клику, когда
+# действительно нужно узнать полное имя целевого устройства.
 
 SPEAKERS_PATTERN="OK-534S"                 # Колонка (Jieli OK-534S)
 HEADPHONES_PATTERN="USB_Audio_Device"      # Наушники (C-Media USB Audio Device)
@@ -14,17 +19,17 @@ find_sink() {
         | awk -v pat="$pattern" 'index($0, pat) { print $2; exit }'
 }
 
-DEV_SPEAKERS="$(find_sink "$SPEAKERS_PATTERN")"
-DEV_HEADPHONES="$(find_sink "$HEADPHONES_PATTERN")"
-
 CURRENT="$(pactl get-default-sink 2>/dev/null)"
 [[ -z "$CURRENT" ]] && CURRENT="$(wpctl inspect @DEFAULT_AUDIO_SINK@ 2>/dev/null \
     | grep 'node.name' | awk -F '"' '{print $2}' | xargs)"
 
 # Переключаем звук, если скрипт вызван с аргументом "toggle".
 if [[ "$1" == "toggle" ]]; then
+    DEV_SPEAKERS="$(find_sink "$SPEAKERS_PATTERN")"
+    DEV_HEADPHONES="$(find_sink "$HEADPHONES_PATTERN")"
+
     # Если сейчас играет колонка — включаем наушники, и наоборот.
-    if [[ "$CURRENT" == "$DEV_SPEAKERS" ]]; then
+    if [[ "$CURRENT" == *"$SPEAKERS_PATTERN"* ]]; then
         TARGET="$DEV_HEADPHONES"
     else
         TARGET="$DEV_SPEAKERS"
@@ -52,7 +57,7 @@ if [[ "$1" == "toggle" ]]; then
 fi
 
 # Выводим соответствующую иконку в Waybar.
-if [[ "$CURRENT" == "$DEV_SPEAKERS" ]]; then
+if [[ "$CURRENT" == *"$SPEAKERS_PATTERN"* ]]; then
     echo "󰓃"
 else
     echo "\uee58"

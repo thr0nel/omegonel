@@ -18,7 +18,9 @@
     "custom/sysinfo": {
         "exec": "~/.config/waybar/scripts/sysinfo.sh",
         "return-type": "json",
-        "interval": 1,
+        // Раз в 2 секунды достаточно: индикатор не дёргается, а loadavg
+        // и температура меняются плавно. Экономит запуск bash каждую секунду.
+        "interval": 2,
         "signal": 8,
         "format": "{}",
         "tooltip": false,
@@ -29,7 +31,9 @@
     "custom/notifications": {
         "exec": "~/.config/waybar/scripts/notifications.sh",
         "return-type": "json",
-        "interval": 1,
+        // Счётчик уведомлений не требует секундной точности; сигнал 9
+        // обновляет таблетку сразу после действий в панели.
+        "interval": 2,
         "signal": 9,
         "format": "{}",
         "tooltip": false,
@@ -44,7 +48,9 @@
     },
 
     "custom/clock": {
-        "exec": "~/.config/waybar/scripts/clock_pill.py",
+        // Bash вместо Python: тот же JSON, но без запуска интерпретатора
+        // каждую секунду (экономия ~0.3% CPU).
+        "exec": "~/.config/waybar/scripts/clock_pill.sh",
         "return-type": "json",
         "interval": 1,
         "format": "{}",
@@ -67,7 +73,8 @@
     "custom/audio_toggle": {
         "exec": "~/.config/waybar/toggle_audio.zsh",
         "format": "{}",
-        "interval": 2,
+        // Устройство меняется только по клику/подключению — 5 секунд хватает.
+        "interval": 5,
         "on-click": "~/.config/waybar/toggle_audio.zsh toggle",
         "signal": 5,
         "tooltip": false

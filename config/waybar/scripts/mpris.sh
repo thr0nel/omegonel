@@ -13,8 +13,11 @@
 # (пульсирует только сам символ, текст не трогаем). Для остальных
 # источников и на паузе иконка статичная.
 #
-# Скрипт работает непрерывно: метаданные обновляются раз в секунду,
-# а кадры пульсации выдаются чаще, чтобы анимация была плавной.
+# Оптимизация: скрипт больше не опрашивает playerctl по несколько раз
+# в секунду. Пока играет трек — статус/метаданные читаются раз в секунду,
+# на паузе — метаданные только при смене статуса или раз в 5 секунд,
+# без игрока — playerctl вызывается раз в 2 секунды. Кадры пульсации
+# (10 Гц) не порождают процессов вообще.
 
 set -u
 
@@ -38,17 +41,25 @@ PULSE_LAVENDER=(
     "#7b7ba5" "#9494bd" "#7b7ba5" "#64648c" "#505074" "#40405e"
 )
 
-TICK=0.08           # период кадра пульсации
-REFRESH_TICKS=12    # раз в ~1 секунду обновляем метаданные
+TICK=0.10            # период кадра пульсации
+PLAYER_RECHECK=5     # как часто заново искать список плееров (играет)
+PAUSED_META_REFRESH=5 # обновлять метаданные на паузе (сек)
+SEP=$'\x1f'          # разделитель полей в одном вызове playerctl
 
 title=""
 artist=""
 icon="$ICON_MUSIC"
 source="other"
 status=""
+player=""
 has_player=0
 compact_part=""
 full_part=""
+last_out=""
+frame=0
+last_status_check=0
+last_meta=0
+last_player_check=-999
 
 pango_escape() {
     local s="$1"
@@ -68,15 +79,27 @@ json_escape() {
     printf '%s' "$s"
 }
 
-refresh_metadata() {
-    local players player st haystack ptitle partist esc_title esc_artist
+emit() {
+    # Пустые кадры при отсутствии плеера не спамим: waybar получает
+    # ровно одно изменение состояния.
+    [ "$1" = "$last_out" ] && return
+    printf '%s\n' "$1"
+    last_out="$1"
+}
 
+emit_empty() {
+    emit '{"text":"","class":"empty","tooltip":""}'
+}
+
+pick_player() {
+    local players p st
     players="$(playerctl -l 2>/dev/null)"
     if [ -z "$players" ]; then
+        player=""
         has_player=0
-        return
+        status=""
+        return 1
     fi
-    has_player=1
 
     # Активный плеер: первый играющий, иначе первый из списка.
     player=""
@@ -95,13 +118,25 @@ refresh_metadata() {
         fi
     done <<< "$players"
 
-    ptitle="$(playerctl -p "$player" metadata --format '{{title}}' 2>/dev/null)"
-    partist="$(playerctl -p "$player" metadata --format '{{artist}}' 2>/dev/null)"
-    local url
-    url="$(playerctl -p "$player" metadata --format '{{xesam:url}}' 2>/dev/null)"
+    [ -n "$player" ] || return 1
+    has_player=1
+    return 0
+}
 
-    # Определение сервиса по имени плеера и URL трека.
-    haystack="$(printf '%s %s' "$player" "$url" | tr '[:upper:]' '[:lower:]')"
+refresh_metadata() {
+    local ptitle partist url haystack
+
+    # title / artist / url одним вызовом playerctl.
+    IFS="$SEP" read -r ptitle partist url < <(
+        playerctl -p "$player" metadata \
+            --format "{{title}}${SEP}{{artist}}${SEP}{{xesam:url}}" 2>/dev/null
+    )
+    [ -n "${ptitle:-}" ] || ptitle=""
+    [ -n "${partist:-}" ] || partist=""
+    [ -n "${url:-}" ] || url=""
+
+    # Определение сервиса по имени плеера и URL трека (без fork на tr).
+    haystack="${player,,} ${url,,}"
     icon="$ICON_MUSIC"
     source="other"
 
@@ -126,32 +161,78 @@ refresh_metadata() {
             ;;
     esac
 
-    # Убираем дату вида «(2026.11.03 16:56)» в конце названия.
-    ptitle="$(printf '%s' "$ptitle" | sed -E 's/[[:space:]]*\([0-9]{4}\.[0-9]{2}\.[0-9]{2}([[:space:]]+[0-9]{2}:[0-9]{2}(:[0-9]{2})?)?\)[[:space:]]*$//')"
-
-    esc_title="$(pango_escape "$ptitle")"
-    esc_artist="$(pango_escape "$partist")"
-    compact_part="${esc_artist:-$esc_title}"
-    full_part="${esc_title:-$esc_artist}"
-}
-
-frame=0
-refresh_metadata
-
-while :; do
-    if [ "$frame" -ne 0 ] && [ $((frame % REFRESH_TICKS)) -eq 0 ]; then
-        refresh_metadata
+    # Убираем дату вида «(2026.11.03 16:56)» в конце названия — средствами bash.
+    if [[ "$ptitle" =~ [[:space:]]*\([0-9]{4}\.[0-9]{2}\.[0-9]{2}([[:space:]]+[0-9]{2}:[0-9]{2}(:[0-9]{2})?)?\)[[:space:]]*$ ]]; then
+        ptitle="${ptitle%"${BASH_REMATCH[0]}"}"
     fi
 
-    mode="$(cat "$STATE_FILE" 2>/dev/null || printf 'compact')"
-    [ "$mode" = "full" ] || mode="compact"
+    compact_part="$(pango_escape "${partist:-$ptitle}")"
+    full_part="$(pango_escape "${ptitle:-$partist}")"
+}
 
+pick_player || { emit_empty; }
+
+while :; do
+    now=$SECONDS
+
+    # ---------------------------------------------------------------- плеер --
+    if [ "$has_player" -eq 0 ] || [ $((now - last_player_check)) -ge "$PLAYER_RECHECK" ]; then
+        last_player_check=$now
+        if ! pick_player; then
+            emit_empty
+            sleep 2
+            frame=$((frame + 1))
+            continue
+        fi
+        refresh_metadata
+        last_meta=$now
+        last_status_check=$now
+    fi
+
+    # --------------------------------------------------------------- статус --
+    if [ $((now - last_status_check)) -ge 1 ]; then
+        last_status_check=$now
+        new_status="$(playerctl -p "$player" status 2>/dev/null)"
+        if [ -z "$new_status" ]; then
+            # Плеер закрылся между проверками — перечитываем список.
+            has_player=0
+            player=""
+            last_player_check=-999
+            emit_empty
+            sleep 1
+            continue
+        fi
+        if [ "$new_status" != "$status" ]; then
+            status="$new_status"
+            refresh_metadata
+            last_meta=$now
+        fi
+    fi
+
+    # ----------------------------------------------------------- метаданные --
+    if [ "$status" = "Playing" ]; then
+        if [ $((now - last_meta)) -ge 1 ]; then
+            refresh_metadata
+            last_meta=$now
+        fi
+    elif [ $((now - last_meta)) -ge "$PAUSED_META_REFRESH" ]; then
+        refresh_metadata
+        last_meta=$now
+    fi
+
+    # --------------------------------------------------------------- вывод ---
     if [ "$has_player" -eq 0 ]; then
-        printf '{"text":"","class":"empty","tooltip":""}\n'
-        sleep 0.5
+        emit_empty
+        sleep 2
         frame=$((frame + 1))
         continue
     fi
+
+    # read — встроенная команда, без запуска cat. Важно: `$(<file 2>/dev/null)`
+    # в bash не работает (лишний redirect отключает спец-обработку).
+    mode=""
+    read -r mode 2>/dev/null < "$STATE_FILE" || true
+    [ "$mode" = "full" ] || mode="compact"
 
     if [ "$mode" = "full" ]; then
         text_part="$full_part"
@@ -161,8 +242,10 @@ while :; do
         cls="mint"
     fi
 
+    pulsing=0
     icon_markup="$icon"
     if [ "$status" = "Playing" ] && { [ "$source" = "spotify" ] || [ "$source" = "yandex" ]; }; then
+        pulsing=1
         if [ "$mode" = "full" ]; then
             palette=("${PULSE_LAVENDER[@]}")
         else
@@ -173,9 +256,12 @@ while :; do
     fi
 
     text="$icon_markup  $text_part"
-    printf '{"text":"%s","class":"%s","tooltip":""}\n' \
-        "$(json_escape "$text")" "$cls"
+    emit "{\"text\":\"$(json_escape "$text")\",\"class\":\"$cls\",\"tooltip\":\"\"}"
 
-    sleep "$TICK"
-    frame=$((frame + 1))
+    if [ "$pulsing" -eq 1 ]; then
+        sleep "$TICK"
+        frame=$((frame + 1))
+    else
+        sleep 1
+    fi
 done

@@ -92,7 +92,9 @@ PanelWindow {
     Timer {
         id: retry
 
-        interval: 500
+        // Раз в секунду достаточно и в раскрытом виде. Пока таблетка
+        // свёрнута (обычный режим), это вдвое меньше запусков bash.
+        interval: 1000
         onTriggered: poll.running = true
     }
 

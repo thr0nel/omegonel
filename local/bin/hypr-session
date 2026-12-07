@@ -56,7 +56,9 @@ EXTRA_BACKGROUND_FILE = CONFIG_DIR / "extra-background.txt"
 UNCHECKED_FILE = CONFIG_DIR / "unchecked.txt"
 
 SCHEMA_VERSION = 1
-DEFAULT_INTERVAL = 3.0
+# Снимок сессии раз в 10 секунд: окна не переставляются каждую секунду,
+# а коллектор запускает hyprctl и обходит /proc. Было 3.0 — ~1% CPU в фоне.
+DEFAULT_INTERVAL = 10.0
 DEFAULT_DELAY = 3.0
 DEFAULT_PROMPT_TIMEOUT = 300
 

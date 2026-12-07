@@ -11,7 +11,10 @@
 set -u
 
 STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/waybar-sysinfo"
-mode="$(cat "$STATE_DIR/mode" 2>/dev/null || printf 'compact')"
+# read — без запуска cat на каждом опросе (а он идёт раз в секунду).
+mode=""
+read -r mode 2>/dev/null < "$STATE_DIR/mode" || true
+[ "$mode" = "full" ] || mode="compact"
 
 if [ "$mode" != "full" ]; then
     printf '{"visible":false}\n'
@@ -37,4 +40,5 @@ fields="$(bash "$(dirname "$0")/sysinfo.sh" --fields)" || {
     exit 0
 }
 
-printf '%s\n' "$fields" | jq -c '. + {visible: true}'
+# Добавляем visible=true без запуска jq: fields — однострочный JSON-объект.
+printf '%s,"visible":true}\n' "${fields%\}}"

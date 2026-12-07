@@ -22,7 +22,7 @@ if [[ -z "$file" || ! -f "$file" ]]; then
 fi
 
 video_exts=",$(jq -r '.video_extensions // "mp4,webm,mkv,mov,m4v"' "$CONFIG" | tr -d ' ' | tr '[:upper:]' '[:lower:]'),"
-mpv_options="$(jq -r '.mpv_options // "no-audio loop hwdec=auto panscan=1.0"' "$CONFIG")"
+mpv_options="$(jq -r '.mpv_options // "no-audio loop hwdec=auto panscan=1.0 vf=fps=24"' "$CONFIG")"
 mpvpaper_flags="$(jq -r '.mpvpaper_flags // "-p -a full"' "$CONFIG")"
 
 filename="$(basename "$file")"
