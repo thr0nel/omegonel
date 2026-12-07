@@ -1,5 +1,6 @@
 {
     "wallpaper_path": "Pictures/Wallpapers",
+    "default_wallpaper": ".local/share/omegonel/wallpapers/AS03.png",
     "cache_path": ".cache/quickshell/thumbs/",
     "number_of_pictures": 10,
     "border_color": "#80FFFFFF",

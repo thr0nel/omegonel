@@ -91,7 +91,8 @@ theming status
 * `Super + W` открывает панель;
 * картинки применяются через `awww`;
 * видео (`.mp4`, `.webm`, `.mkv`, `.mov`, `.m4v`) — через `mpvpaper`;
-* последние обои восстанавливаются при входе (`restore.sh`);
+* последние обои восстанавливаются при входе (`restore.sh`), а если выбора
+  ещё нет — применяется `default_wallpaper` из комплекта rice;
 * после смены обоев вызывается `theme.py --if-enabled --reload`, затем
   `devicetheming restore`.
 

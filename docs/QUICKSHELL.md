@@ -91,14 +91,16 @@ qs ipc -c desktop call calendar prev
 * картинки ставит через `awww`, видео — через `mpvpaper`;
 * сохраняет последние обои в
   `~/.cache/quickshell/hyprquickpaper/last_wallpaper`;
-* при входе `restore.sh` восстанавливает последние обои;
+* при входе `restore.sh` восстанавливает последние обои, а если выбора ещё
+  нет — берёт `default_wallpaper` (обои `AS03.png` из комплекта rice);
 * после применения вызывает `theme.py --if-enabled --reload` и
   `devicetheming restore`.
 
 Путь по умолчанию:
 
 ```json
-"wallpaper_path": "Pictures/Wallpapers"
+"wallpaper_path": "Pictures/Wallpapers",
+"default_wallpaper": ".local/share/omegonel/wallpapers/AS03.png"
 ```
 
 Путь относительный: Quickshell разворачивает его от `$HOME`. Установщик
