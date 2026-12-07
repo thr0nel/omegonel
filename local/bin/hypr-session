@@ -23,8 +23,10 @@ from __future__ import annotations
 
 import argparse
 import configparser
+import curses
 import fcntl
 import json
+import locale
 import os
 import re
 import shlex
@@ -34,6 +36,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -57,11 +60,20 @@ DEFAULT_INTERVAL = 3.0
 DEFAULT_DELAY = 3.0
 DEFAULT_PROMPT_TIMEOUT = 300
 
+# Варианты интерфейса вопроса о восстановлении.
+UI_MODES = ("auto", "tui", "zenity", "rofi")
+DEFAULT_UI = "auto"
+# Класс/application-id окна TUI. Такой терминал не попадает в снимок.
+TUI_WINDOW_CLASS = "hypr-session"
+TUI_WINDOW_TITLE = "Восстановление сессии"
+TUI_TERMINALS = ("kitty", "foot", "alacritty", "wezterm", "ghostty", "xterm")
+
 # Классы окон, которые не надо сохранять.
 EXCLUDED_WINDOW_CLASSES = {
     "zenity",
     "rofi",
     "hl-session",
+    "hypr-session",
     "xwaylandvideobridge",
 }
 
@@ -212,6 +224,64 @@ def shorten(text: str, limit: int = 140) -> str:
     if len(text) <= limit:
         return text
     return text[: limit - 1] + "…"
+
+
+# ---------------------------------------------------------------------------
+# Оформление обычного вывода
+# ---------------------------------------------------------------------------
+
+_ANSI_STYLES = {
+    "reset": "\033[0m",
+    "bold": "\033[1m",
+    "dim": "\033[2m",
+    "accent": "\033[1;36m",
+    "green": "\033[1;32m",
+    "yellow": "\033[1;33m",
+    "red": "\033[1;31m",
+    "magenta": "\033[1;35m",
+    "blue": "\033[1;34m",
+    "gray": "\033[90m",
+}
+
+
+def stdout_supports_color() -> bool:
+    if os.environ.get("NO_COLOR"):
+        return False
+    if os.environ.get("TERM", "") in {"", "dumb"}:
+        return False
+    try:
+        return bool(sys.stdout.isatty())
+    except (AttributeError, ValueError):
+        return False
+
+
+def paint(text: Any, *styles: str, enabled: bool | None = None) -> str:
+    """Раскрашивает строку ANSI-кодами, если вывод — терминал."""
+    if enabled is None:
+        enabled = stdout_supports_color()
+    value = str(text)
+    if not enabled:
+        return value
+    prefix = "".join(_ANSI_STYLES.get(style, "") for style in styles)
+    return f"{prefix}{value}{_ANSI_STYLES['reset']}"
+
+
+def plural_ru(number: int, one: str, few: str, many: str) -> str:
+    number = abs(int(number))
+    tail = number % 100
+    if 11 <= tail <= 19:
+        word = many
+    else:
+        last = number % 10
+        word = one if last == 1 else few if 2 <= last <= 4 else many
+    return f"{number} {word}"
+
+
+def term_width(default: int = 100) -> int:
+    try:
+        return max(40, shutil.get_terminal_size((default, 24)).columns)
+    except (AttributeError, ValueError, OSError):
+        return default
 
 
 def lua_quote(value: str) -> str:
@@ -772,6 +842,10 @@ def collect_windows() -> list[dict[str, Any]]:
         title = str(client.get("title") or client.get("initialTitle") or "").strip()
         if not class_name and not title:
             continue
+        if title == TUI_WINDOW_TITLE:
+            # Собственное окно TUI восстановления не должно попадать в снимок,
+            # даже если терминал не поддержал --class/--app-id.
+            continue
 
         pid = client.get("pid")
         proc = read_proc(pid) if isinstance(pid, int) and pid > 0 else None
@@ -1317,17 +1391,21 @@ def _dialog_rows(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     for index, window in enumerate(snapshot.get("windows") or []):
         if not isinstance(window, dict):
             continue
-        app = str(window.get("app_name") or window.get("class") or "Приложение")
+        class_name = str(window.get("class") or "")
+        app = str(window.get("app_name") or class_name or "Приложение")
         rows.append(
             {
                 "kind": "window",
                 "index": index,
                 "app": app,
+                "class": class_name,
                 "detail": str(window.get("title") or ""),
                 "workspace": str(window.get("workspace") or ""),
-                "checked": not _is_unchecked(
-                    [app, str(window.get("class") or "")], patterns
-                ),
+                "launch": list(window.get("launch") or []),
+                "floating": bool(window.get("floating")),
+                "fullscreen": int(window.get("fullscreen") or 0),
+                "autostart": bool(window.get("autostart")),
+                "checked": not _is_unchecked([app, class_name], patterns),
             }
         )
     offset = len(snapshot.get("windows") or [])
@@ -1342,8 +1420,13 @@ def _dialog_rows(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                 "kind": "background",
                 "index": offset + index,
                 "app": str(background.get("name") or "Фоновый процесс"),
+                "class": str(background.get("class") or ""),
                 "detail": str(background.get("cmd_display") or ""),
                 "workspace": note,
+                "launch": list(background.get("launch") or []),
+                "floating": False,
+                "fullscreen": 0,
+                "autostart": bool(background.get("autostart")),
                 "checked": not _is_unchecked(
                     [str(background.get("name") or "")], patterns
                 ),
@@ -1463,14 +1546,1048 @@ def rofi_prompt(rows: list[dict[str, Any]], snapshot: dict[str, Any]) -> list[in
     return sorted(ids)
 
 
-def ask_restore(snapshot: dict[str, Any], timeout: int = DEFAULT_PROMPT_TIMEOUT) -> list[int]:
+# ---------------------------------------------------------------------------
+# TUI: красивый выбор приложений
+# ---------------------------------------------------------------------------
+
+# Цвета подобраны под тёмную тему rice, но при 8-цветном терминале
+# автоматически берутся базовые ANSI-цвета.
+_TUI_ATTRS: dict[str, int] = {}
+
+
+def _tui_char_width(ch: str) -> int:
+    if unicodedata.combining(ch) or unicodedata.category(ch) in {"Cf", "Mn", "Me"}:
+        return 0
+    return 2 if unicodedata.east_asian_width(ch) in {"W", "F"} else 1
+
+
+def _tui_text_width(text: str) -> int:
+    return sum(_tui_char_width(ch) for ch in text)
+
+
+def _tui_truncate(text: str, width: int) -> str:
+    if width <= 0:
+        return ""
+    if _tui_text_width(text) <= width:
+        return text
+    if width == 1:
+        return "…"
+    out: list[str] = []
+    used = 0
+    for ch in text:
+        step = _tui_char_width(ch)
+        if used + step > width - 1:
+            break
+        out.append(ch)
+        used += step
+    return "".join(out) + "…"
+
+
+def _tui_fit(text: Any, width: int, align: str = "left") -> str:
+    value = _tui_truncate(" ".join(str(text).replace("\t", " ").split()), width)
+    padding = max(0, width - _tui_text_width(value))
+    if align == "right":
+        return " " * padding + value
+    if align == "center":
+        left = padding // 2
+        return " " * left + value + " " * (padding - left)
+    return value + " " * padding
+
+
+def _tui_put(
+    win: Any,
+    y: int,
+    x: int,
+    text: str,
+    attr: int = 0,
+    max_width: int | None = None,
+) -> None:
+    height, width = win.getmaxyx()
+    if y < 0 or y >= height or x >= width or not text:
+        return
+    if max_width is not None:
+        text = _tui_truncate(text, max_width)
+    if x < 0:
+        text = text[-x:]
+        if not text:
+            return
+        x = 0
+    if _tui_text_width(text) > width - x:
+        text = _tui_truncate(text, width - x)
+    try:
+        win.addstr(y, x, text, attr)
+    except (curses.error, UnicodeError):
+        # curses не разрешает писать в самый правый нижний угол, а в
+        # не-UTF-8 локали некоторые имена могут не закодироваться.
+        pass
+
+
+def _tui_init_colors() -> None:
+    global _TUI_ATTRS
+    _TUI_ATTRS = {
+        "border": curses.A_DIM,
+        "accent": curses.A_BOLD,
+        "title": curses.A_BOLD,
+        "green": curses.A_BOLD,
+        "yellow": curses.A_BOLD,
+        "red": curses.A_BOLD,
+        "magenta": curses.A_BOLD,
+        "muted": curses.A_DIM,
+        "section": curses.A_BOLD,
+        "app": curses.A_BOLD,
+        "detail": 0,
+        "check_on": curses.A_BOLD,
+        "check_off": curses.A_DIM,
+        "help_key": curses.A_BOLD,
+        "error": curses.A_BOLD,
+        "flash": curses.A_BOLD,
+        "cursor": curses.A_REVERSE,
+    }
+    if not curses.has_colors():
+        return
+    try:
+        curses.start_color()
+        try:
+            curses.use_default_colors()
+            background = -1
+        except curses.error:
+            background = curses.COLOR_BLACK
+    except curses.error:
+        return
+
+    if curses.COLORS >= 256:
+        specs = {
+            "accent": 81,
+            "green": 114,
+            "yellow": 221,
+            "red": 203,
+            "magenta": 176,
+            "muted": 245,
+        }
+    else:
+        specs = {
+            "accent": curses.COLOR_CYAN,
+            "green": curses.COLOR_GREEN,
+            "yellow": curses.COLOR_YELLOW,
+            "red": curses.COLOR_RED,
+            "magenta": curses.COLOR_MAGENTA,
+            "muted": curses.COLOR_WHITE,
+        }
+
+    pairs: dict[str, int] = {}
+    for index, (name, color) in enumerate(specs.items(), start=1):
+        try:
+            curses.init_pair(index, color, background)
+            pairs[name] = curses.color_pair(index)
+        except curses.error:
+            pairs[name] = 0
+
+    _TUI_ATTRS.update(
+        {
+            "border": pairs.get("accent", 0) | curses.A_DIM,
+            "accent": pairs.get("accent", 0),
+            "title": pairs.get("accent", 0) | curses.A_BOLD,
+            "green": pairs.get("green", 0),
+            "yellow": pairs.get("yellow", 0),
+            "red": pairs.get("red", 0),
+            "magenta": pairs.get("magenta", 0),
+            "muted": pairs.get("muted", 0) | curses.A_DIM,
+            "section": pairs.get("yellow", 0) | curses.A_BOLD,
+            "app": curses.A_BOLD,
+            "detail": 0,
+            "check_on": pairs.get("green", 0) | curses.A_BOLD,
+            "check_off": pairs.get("muted", 0) | curses.A_DIM,
+            "help_key": pairs.get("accent", 0) | curses.A_BOLD,
+            "error": pairs.get("red", 0) | curses.A_BOLD,
+            "flash": pairs.get("yellow", 0) | curses.A_BOLD,
+            "cursor": curses.A_REVERSE,
+        }
+    )
+
+
+def _tui_border(win: Any, y: int, x: int, height: int, width: int, attr: int) -> None:
+    if height < 2 or width < 2:
+        return
+    _tui_put(win, y, x, "╭" + "─" * (width - 2) + "╮", attr)
+    for offset in range(1, height - 1):
+        _tui_put(win, y + offset, x, "│", attr)
+        _tui_put(win, y + offset, x + width - 1, "│", attr)
+    _tui_put(win, y + height - 1, x, "╰" + "─" * (width - 2) + "╯", attr)
+
+
+def _tui_separator(win: Any, y: int, width: int, attr: int) -> None:
+    _tui_put(win, y, 0, "├" + "─" * (width - 2) + "┤", attr)
+
+
+class _SessionPicker:
+    """Полноэкранный curses-выбор приложений для восстановления."""
+
+    def __init__(
+        self,
+        rows: list[dict[str, Any]],
+        snapshot: dict[str, Any],
+        timeout: int = 0,
+        result_file: Path | None = None,
+    ) -> None:
+        self.rows = rows
+        self.snapshot = snapshot
+        self.timeout = max(0, int(timeout))
+        self.result_file = result_file
+        self.selected: set[int] = {
+            int(row["index"]) for row in rows if row.get("checked", True)
+        }
+        self.current: int | None = int(rows[0]["index"]) if rows else None
+        self.scroll = 0
+        self.filter_text = ""
+        self.searching = False
+        self.flash_text = ""
+        self.flash_until = 0.0
+        self.show_help = False
+        self.deadline = (
+            time.monotonic() + self.timeout if self.timeout > 0 else None
+        )
+        self.result: list[int] | None = None
+        self.done = False
+        self.app_width = 20
+        self.badge_width = 5
+        self.page_size = 8
+        snapshot_boot = snapshot.get("boot_id")
+        self.origin = (
+            "текущая загрузка"
+            if snapshot_boot and snapshot_boot == boot_id()
+            else "прошлая загрузка"
+        )
+
+    # -- служебное ---------------------------------------------------------
+
+    def _write_result(self, payload: dict[str, Any]) -> None:
+        if self.result_file is None:
+            return
+        try:
+            atomic_write_json(self.result_file, payload)
+        except OSError:
+            pass
+
+    def _flash(self, text: str) -> None:
+        self.flash_text = text
+        self.flash_until = time.monotonic() + 3.0
+
+    def _visible_rows(self) -> list[dict[str, Any]]:
+        tokens = [part for part in self.filter_text.casefold().split() if part]
+        if not tokens:
+            return list(self.rows)
+
+        def matches(row: dict[str, Any]) -> bool:
+            haystack = " ".join(
+                [
+                    str(row.get("app") or ""),
+                    str(row.get("class") or ""),
+                    str(row.get("detail") or ""),
+                    str(row.get("workspace") or ""),
+                    str(row.get("kind") or ""),
+                ]
+            ).casefold()
+            return all(token in haystack for token in tokens)
+
+        return [row for row in self.rows if matches(row)]
+
+    def _entries(self, rows: list[dict[str, Any]]) -> list[tuple[str, Any]]:
+        windows = [row for row in rows if row.get("kind") == "window"]
+        background = [row for row in rows if row.get("kind") == "background"]
+        entries: list[tuple[str, Any]] = []
+        if windows:
+            entries.append(("section", ("ОКНА", len(windows))))
+            entries.extend(("row", row) for row in windows)
+        if background:
+            entries.append(("section", ("ФОНОВЫЕ ПРОЦЕССЫ", len(background))))
+            entries.extend(("row", row) for row in background)
+        return entries
+
+    def _ensure_cursor(self, rows: list[dict[str, Any]]) -> None:
+        if not rows:
+            return
+        if not any(int(row["index"]) == self.current for row in rows):
+            self.current = int(rows[0]["index"])
+
+    def _move(self, delta: int) -> None:
+        rows = self._visible_rows()
+        if not rows:
+            return
+        self._ensure_cursor(rows)
+        position = next(
+            (i for i, row in enumerate(rows) if int(row["index"]) == self.current),
+            0,
+        )
+        position = max(0, min(len(rows) - 1, position + delta))
+        self.current = int(rows[position]["index"])
+
+    def _toggle_current(self) -> None:
+        if self.current is None:
+            return
+        if self.current in self.selected:
+            self.selected.discard(self.current)
+        else:
+            self.selected.add(self.current)
+
+    def _set_visible(self, value: bool) -> None:
+        rows = self._visible_rows()
+        for row in rows:
+            index = int(row["index"])
+            if value:
+                self.selected.add(index)
+            else:
+                self.selected.discard(index)
+        if rows:
+            self.current = int(rows[0]["index"])
+        self._flash("Все отмечены" if value else "Все сняты")
+
+    def _invert_visible(self) -> None:
+        rows = self._visible_rows()
+        for row in rows:
+            index = int(row["index"])
+            if index in self.selected:
+                self.selected.discard(index)
+            else:
+                self.selected.add(index)
+        self._flash("Выделение инвертировано")
+
+    def _restore(self) -> None:
+        if not self.selected:
+            self._flash("Ничего не выбрано — Space отмечает, A отмечает всё")
+            return
+        self.result = sorted(self.selected)
+        self.done = True
+
+    # -- отрисовка ---------------------------------------------------------
+
+    def _summary(self) -> str:
+        windows = sum(1 for row in self.rows if row.get("kind") == "window")
+        background = sum(1 for row in self.rows if row.get("kind") == "background")
+        parts: list[str] = []
+        if windows:
+            parts.append(plural_ru(windows, "окно", "окна", "окон"))
+        if background:
+            parts.append(
+                plural_ru(background, "фон", "фона", "фонов")
+            )
+        parts.append(self.origin)
+        return " · ".join(parts)
+
+    def _badge(self, row: dict[str, Any]) -> str:
+        if row.get("kind") == "background":
+            return "авто" if row.get("autostart") else "фон"
+        workspace = str(row.get("workspace") or "—")
+        if row.get("fullscreen"):
+            workspace += " ⛶"
+        elif row.get("floating"):
+            workspace += " ◱"
+        return workspace
+
+    def _update_widths(self, rows: list[dict[str, Any]], width: int) -> None:
+        available = max(20, width - 4)
+        app_max = max(
+            (_tui_text_width(str(row.get("app") or "")) for row in rows),
+            default=12,
+        )
+        badge_max = max(
+            (_tui_text_width(self._badge(row)) for row in rows), default=4
+        )
+        self.app_width = max(12, min(28, app_max + 1))
+        self.badge_width = max(4, min(10, badge_max + 1))
+        # Оставляем хотя бы 10 колонок под заголовок окна/команду.
+        limit = available - 8 - 10
+        while self.app_width + self.badge_width > limit:
+            if self.app_width > 12:
+                self.app_width -= 1
+            elif self.badge_width > 4:
+                self.badge_width -= 1
+            else:
+                break
+
+    def _draw_row(self, win: Any, y: int, width: int, row: dict[str, Any]) -> None:
+        cursor = int(row["index"]) == self.current
+        x0 = 2
+        available = max(10, width - 4)
+        app_width = self.app_width
+        badge_width = self.badge_width
+        detail_width = available - 8 - app_width - badge_width
+        if detail_width < 4:
+            detail_width = 4
+
+        checked = int(row["index"]) in self.selected
+        marker = "▌" if cursor else " "
+        check = "[x]" if checked else "[ ]"
+        app = _tui_fit(row.get("app") or "", app_width)
+        badge = _tui_fit(self._badge(row), badge_width)
+        detail = _tui_fit(row.get("detail") or "—", detail_width)
+        line = f"{marker} {check} {app} {badge} {detail}"
+        base = _TUI_ATTRS["cursor"] if cursor else 0
+
+        _tui_put(win, y, x0, line, base)
+        _tui_put(win, y, x0, marker, _TUI_ATTRS["accent"] | base)
+        _tui_put(
+            win,
+            y,
+            x0 + 2,
+            check,
+            (_TUI_ATTRS["check_on"] if checked else _TUI_ATTRS["check_off"]) | base,
+        )
+        _tui_put(win, y, x0 + 6, app, _TUI_ATTRS["app"] | base)
+        _tui_put(
+            win,
+            y,
+            x0 + 6 + app_width + 1,
+            badge,
+            _TUI_ATTRS["magenta"] | base,
+        )
+        _tui_put(
+            win,
+            y,
+            x0 + 6 + app_width + 1 + badge_width + 1,
+            detail,
+            _TUI_ATTRS["muted"] | base,
+        )
+
+    def _prepare_scroll(self, entries: list[tuple[str, Any]], height: int) -> int:
+        if height <= 0:
+            return 0
+        cursor_line = next(
+            (
+                index
+                for index, entry in enumerate(entries)
+                if entry[0] == "row" and int(entry[1]["index"]) == self.current
+            ),
+            0,
+        )
+        if cursor_line < self.scroll:
+            self.scroll = cursor_line
+        elif cursor_line >= self.scroll + height:
+            self.scroll = cursor_line - height + 1
+        maximum = max(0, len(entries) - height)
+        self.scroll = max(0, min(self.scroll, maximum))
+        self.page_size = max(1, height - 2)
+        return cursor_line
+
+    def _render_entries(
+        self,
+        win: Any,
+        top: int,
+        height: int,
+        width: int,
+        entries: list[tuple[str, Any]],
+    ) -> None:
+        self._prepare_scroll(entries, height)
+        for offset in range(height):
+            index = self.scroll + offset
+            if index >= len(entries):
+                break
+            kind, value = entries[index]
+            y = top + offset
+            if kind == "section":
+                title, count = value
+                text = f" {title}  {count} "
+                dashes = "─" * max(0, (width - 4) - _tui_text_width(text))
+                _tui_put(win, y, 2, text + dashes, _TUI_ATTRS["section"])
+            else:
+                self._draw_row(win, y, width, value)
+
+    def _draw_hints(self, win: Any, y: int, width: int) -> int:
+        hints = [
+            ("↑↓", "двигать"),
+            ("Space", "выбрать"),
+            ("A", "всё"),
+            ("N", "ничего"),
+            ("/", "поиск"),
+            ("Enter", "восстановить"),
+            ("Q", "отмена"),
+        ]
+        x = 2
+        limit = width - 3
+        for key, label in hints:
+            key_text = f" {key} "
+            label_text = f" {label}  "
+            if x + _tui_text_width(key_text) + _tui_text_width(label_text) > limit:
+                break
+            _tui_put(win, y, x, key_text, _TUI_ATTRS["help_key"] | curses.A_REVERSE)
+            x += _tui_text_width(key_text)
+            _tui_put(win, y, x, label_text, _TUI_ATTRS["muted"])
+            x += _tui_text_width(label_text)
+        return x
+
+    def _draw_footer(self, win: Any, height: int, width: int) -> None:
+        selected = len(self.selected)
+        total = len(self.rows)
+        summary = f"выбрано {selected} из {total}"
+        attr = _TUI_ATTRS["green"] if selected else _TUI_ATTRS["red"]
+        hint_end = self._draw_hints(win, height - 3, width)
+        summary_start = width - 3 - _tui_text_width(summary)
+        if summary_start > hint_end:
+            _tui_put(win, height - 3, summary_start, summary, attr)
+        else:
+            short = f"{selected}/{total}"
+            short_start = width - 3 - _tui_text_width(short)
+            if short_start > hint_end:
+                _tui_put(win, height - 3, short_start, short, attr)
+
+        y = height - 2
+        if self.searching:
+            prompt = "Поиск: "
+            _tui_put(win, y, 2, prompt, _TUI_ATTRS["accent"])
+            available = max(1, width - 4 - _tui_text_width(prompt))
+            text = _tui_truncate(self.filter_text, available)
+            _tui_put(win, y, 2 + _tui_text_width(prompt), text, _TUI_ATTRS["title"])
+            try:
+                curses.curs_set(1)
+                win.move(y, min(width - 2, 2 + _tui_text_width(prompt) + _tui_text_width(text)))
+            except curses.error:
+                pass
+        else:
+            try:
+                curses.curs_set(0)
+            except curses.error:
+                pass
+            if self.flash_text:
+                _tui_put(win, y, 2, self.flash_text, _TUI_ATTRS["flash"], width - 4)
+            elif self.filter_text:
+                visible = len(self._visible_rows())
+                text = (
+                    f"фильтр: «{self.filter_text}» · найдено {visible} из {total}"
+                    " · Esc сбросить"
+                )
+                _tui_put(win, y, 2, text, _TUI_ATTRS["muted"], width - 4)
+            else:
+                text = "? — все клавиши · watcher сохраняет сессию автоматически"
+                _tui_put(win, y, 2, text, _TUI_ATTRS["muted"], width - 4)
+
+    def _draw_help(self, win: Any, height: int, width: int) -> None:
+        lines = [
+            ("↑ ↓ / j k", "двигаться по списку"),
+            ("PgUp / PgDn", "на страницу"),
+            ("Home / End", "в начало / в конец"),
+            ("Space", "поставить или снять галочку"),
+            ("A / N", "отметить всё / снять всё"),
+            ("I", "инвертировать выделение"),
+            ("/", "поиск по списку"),
+            ("Enter / R", "восстановить отмеченное"),
+            ("Esc / Q", "закрыть без восстановления"),
+        ]
+        box_width = min(max(52, max(_tui_text_width(k) + _tui_text_width(v) + 8 for k, v in lines) + 4), width - 4)
+        box_height = len(lines) + 5
+        x = max(0, (width - box_width) // 2)
+        y = max(0, (height - box_height) // 2)
+        for row in range(y, min(height, y + box_height)):
+            _tui_put(win, row, x, " " * box_width)
+        _tui_border(win, y, x, box_height, box_width, _TUI_ATTRS["border"])
+        _tui_put(win, y + 1, x + 3, "КЛАВИШИ", _TUI_ATTRS["title"])
+        for index, (key, label) in enumerate(lines):
+            line_y = y + 3 + index
+            _tui_put(win, line_y, x + 3, _tui_fit(key, 14), _TUI_ATTRS["help_key"])
+            _tui_put(win, line_y, x + 18, label, _TUI_ATTRS["detail"], box_width - 20)
+        _tui_put(
+            win,
+            y + box_height - 2,
+            x + 3,
+            "любая клавиша — закрыть",
+            _TUI_ATTRS["muted"],
+            box_width - 6,
+        )
+
+    def _draw_compact(self, win: Any, height: int, width: int) -> None:
+        visible = self._visible_rows()
+        self._ensure_cursor(visible)
+        self._update_widths(visible, width)
+        summary = self._summary()
+        _tui_put(win, 0, 0, _tui_fit(f"◈  {summary}", width), _TUI_ATTRS["title"])
+        entries = self._entries(visible)
+        body_top = 1
+        body_height = max(0, height - 2)
+        self._render_entries(win, body_top, body_height, width, entries)
+        _tui_put(
+            win,
+            height - 1,
+            0,
+            _tui_fit("↑↓ Space A N / Enter Q", width),
+            _TUI_ATTRS["muted"],
+        )
+
+    def _draw(self, win: Any, height: int, width: int) -> None:
+        win.erase()
+        if height < 12 or width < 52:
+            self._draw_compact(win, height, width)
+            win.refresh()
+            return
+
+        visible = self._visible_rows()
+        self._ensure_cursor(visible)
+        self._update_widths(visible, width)
+        border = _TUI_ATTRS["border"]
+
+        _tui_border(win, 0, 0, height, width, border)
+        title = "◈  ВОССТАНОВЛЕНИЕ СЕССИИ"
+        _tui_put(win, 1, 2, title, _TUI_ATTRS["title"], width - 4)
+        saved = f"снимок {fmt_saved_at(self.snapshot.get('saved_at'))}"
+        if _tui_text_width(title) + _tui_text_width(saved) + 6 < width:
+            _tui_put(
+                win,
+                1,
+                width - 2 - _tui_text_width(saved),
+                saved,
+                _TUI_ATTRS["muted"],
+            )
+        summary = self._summary()
+        _tui_put(win, 2, 2, summary, _TUI_ATTRS["muted"], width - 4)
+
+        if self.deadline is not None:
+            remaining = max(0, int(self.deadline - time.monotonic() + 0.999))
+            clock = f"авто-отмена {remaining // 60}:{remaining % 60:02d}"
+            clock_attr = (
+                _TUI_ATTRS["error"] if remaining <= 30 else _TUI_ATTRS["yellow"]
+            )
+            if _tui_text_width(summary) + _tui_text_width(clock) + 6 < width:
+                _tui_put(
+                    win,
+                    2,
+                    width - 2 - _tui_text_width(clock),
+                    clock,
+                    clock_attr,
+                )
+
+        _tui_separator(win, 3, width, border)
+        _tui_separator(win, height - 4, width, border)
+        entries = self._entries(visible)
+        body_height = height - 8
+        if entries:
+            self._render_entries(win, 4, body_height, width, entries)
+        else:
+            message = (
+                "Ничего не найдено — Esc сбросит фильтр"
+                if self.filter_text
+                else "Снимок пуст"
+            )
+            _tui_put(
+                win,
+                4 + max(0, body_height // 2),
+                max(2, (width - _tui_text_width(message)) // 2),
+                message,
+                _TUI_ATTRS["muted"],
+            )
+        self._draw_footer(win, height, width)
+        if self.show_help:
+            self._draw_help(win, height, width)
+        win.refresh()
+
+    # -- ввод --------------------------------------------------------------
+
+    def _read_escape_tail(self, win: Any) -> Any | None:
+        """Дочитывает ESC-последовательность, если curses её не распознал."""
+        try:
+            second = win.get_wch()
+        except curses.error:
+            return None
+        if second not in ("[", "O"):
+            return None
+        try:
+            third = win.get_wch()
+        except curses.error:
+            return None
+        mapping = {
+            "A": curses.KEY_UP,
+            "B": curses.KEY_DOWN,
+            "C": curses.KEY_RIGHT,
+            "D": curses.KEY_LEFT,
+            "H": curses.KEY_HOME,
+            "F": curses.KEY_END,
+        }
+        if third in mapping:
+            return mapping[third]
+        if isinstance(third, str) and third.isdigit():
+            digits = third
+            terminated = False
+            while len(digits) < 4:
+                try:
+                    char = win.get_wch()
+                except curses.error:
+                    break
+                if char == "~":
+                    terminated = True
+                    break
+                if isinstance(char, str) and char.isdigit():
+                    digits += char
+                else:
+                    break
+            if not terminated:
+                return None
+            return {
+                "1": curses.KEY_HOME,
+                "2": curses.KEY_IC,
+                "3": curses.KEY_DC,
+                "4": curses.KEY_END,
+                "5": curses.KEY_PPAGE,
+                "6": curses.KEY_NPAGE,
+                "7": curses.KEY_HOME,
+                "8": curses.KEY_END,
+            }.get(digits)
+        return None
+
+    def _handle_search_key(self, key: Any) -> None:
+        if key == "\x1b":
+            self.filter_text = ""
+            self.searching = False
+            self._flash("Фильтр сброшен")
+            return
+        if key in ("\n", "\r", curses.KEY_ENTER):
+            self.searching = False
+            return
+        if key in (curses.KEY_BACKSPACE, "\x7f", "\b"):
+            self.filter_text = self.filter_text[:-1]
+            return
+        if key == "\x15":  # Ctrl-U
+            self.filter_text = ""
+            return
+        if isinstance(key, str) and key.isprintable():
+            self.filter_text += key
+
+    def _handle_key(self, key: Any) -> None:
+        if self.show_help:
+            self.show_help = False
+            return
+        if self.searching:
+            self._handle_search_key(key)
+            return
+
+        if key in (curses.KEY_UP, "k", "K"):
+            self._move(-1)
+        elif key in (curses.KEY_DOWN, "j", "J"):
+            self._move(1)
+        elif key == curses.KEY_PPAGE:
+            self._move(-self.page_size)
+        elif key == curses.KEY_NPAGE:
+            self._move(self.page_size)
+        elif key in (curses.KEY_HOME, "g"):
+            self._move(-len(self.rows))
+        elif key in (curses.KEY_END, "G"):
+            self._move(len(self.rows))
+        elif key == " ":
+            self._toggle_current()
+        elif key in ("a", "A"):
+            self._set_visible(True)
+        elif key in ("n", "N"):
+            self._set_visible(False)
+        elif key in ("i", "I"):
+            self._invert_visible()
+        elif key == "/":
+            self.searching = True
+        elif key in ("?", "h", "H"):
+            self.show_help = True
+        elif key in ("\n", "\r", curses.KEY_ENTER, "r", "R"):
+            self._restore()
+        elif key == "\x1b":
+            if self.filter_text:
+                self.filter_text = ""
+                self._flash("Фильтр сброшен")
+            else:
+                self.result = []
+                self.done = True
+        elif key in ("q", "Q", "\x03"):
+            self.result = []
+            self.done = True
+
+    def run(self, win: Any) -> list[int]:
+        _tui_init_colors()
+        self._write_result({"action": "pending", "at": now_iso()})
+        try:
+            curses.curs_set(0)
+        except curses.error:
+            pass
+        win.keypad(True)
+        win.timeout(100)
+        last_draw = 0.0
+        force_draw = True
+        try:
+            while not self.done:
+                now = time.monotonic()
+                if force_draw or now - last_draw >= 0.5:
+                    height, width = win.getmaxyx()
+                    self._draw(win, height, width)
+                    last_draw = now
+                    force_draw = False
+                try:
+                    key = win.get_wch()
+                except curses.error:
+                    key = None
+                if key is not None:
+                    if key == "\x1b" and not self.searching and not self.show_help:
+                        tail = self._read_escape_tail(win)
+                        if tail is not None:
+                            key = tail
+                    self._handle_key(key)
+                    force_draw = True
+                if self.flash_text and time.monotonic() >= self.flash_until:
+                    self.flash_text = ""
+                    force_draw = True
+                if self.deadline is not None and time.monotonic() >= self.deadline:
+                    self.result = []
+                    self.done = True
+        finally:
+            try:
+                curses.curs_set(1)
+            except curses.error:
+                pass
+        return self.result if self.result is not None else []
+
+
+def _tui_can_run_here() -> bool:
+    try:
+        return (
+            sys.stdin.isatty()
+            and sys.stdout.isatty()
+            and os.environ.get("TERM", "") not in {"", "dumb"}
+        )
+    except (AttributeError, ValueError):
+        return False
+
+
+def tui_prompt(
+    rows: list[dict[str, Any]],
+    snapshot: dict[str, Any],
+    timeout: int = 0,
+    result_file: Path | None = None,
+) -> list[int] | None:
+    """Запускает TUI. None — TUI не удалось запустить (нужен fallback)."""
+    if not _tui_can_run_here():
+        return None
+    try:
+        locale.setlocale(locale.LC_ALL, "")
+    except locale.Error:
+        pass
+    picker = _SessionPicker(rows, snapshot, timeout=timeout, result_file=result_file)
+    try:
+        curses.wrapper(picker.run)
+    except Exception as exc:  # curses/терминал могут быть экзотическими
+        log(f"tui failed: {exc}")
+        return None
+    return picker.result if picker.result is not None else None
+
+
+def _terminal_candidates() -> list[list[str]]:
+    result: list[list[str]] = []
+    seen: set[str] = set()
+    configured = os.environ.get("HYPR_SESSION_TERMINAL") or os.environ.get("TERMINAL")
+    if configured:
+        try:
+            base = shlex.split(configured)
+        except ValueError:
+            base = []
+        if base:
+            exe = shutil.which(base[0])
+            if exe:
+                base[0] = exe
+                result.append(base)
+                seen.add(os.path.realpath(exe))
+    for name in TUI_TERMINALS:
+        exe = shutil.which(name)
+        if not exe:
+            continue
+        real = os.path.realpath(exe)
+        if real in seen:
+            continue
+        seen.add(real)
+        result.append([exe])
+    return result
+
+
+def _terminal_command(base: list[str], inner: list[str]) -> list[str]:
+    name = Path(base[0]).name
+    title = TUI_WINDOW_TITLE
+    if name == "kitty":
+        return base + [
+            "--single-instance=no",
+            "--class",
+            TUI_WINDOW_CLASS,
+            "--title",
+            title,
+            "-o",
+            "remember_window_size=no",
+            "-o",
+            "initial_window_width=112c",
+            "-o",
+            "initial_window_height=34c",
+            "-e",
+        ] + inner
+    if name == "foot":
+        return base + [
+            f"--app-id={TUI_WINDOW_CLASS}",
+            f"--title={title}",
+            "-W",
+            "112x34",
+            "-e",
+        ] + inner
+    if name == "alacritty":
+        return base + [
+            "--class",
+            TUI_WINDOW_CLASS,
+            "--title",
+            title,
+            "-e",
+        ] + inner
+    if name == "wezterm":
+        return base + ["start", "--class", TUI_WINDOW_CLASS, "--"] + inner
+    if name == "ghostty":
+        return base + [f"--class={TUI_WINDOW_CLASS}", "-e"] + inner
+    if name == "xterm":
+        return base + [
+            "-class",
+            TUI_WINDOW_CLASS,
+            "-T",
+            title,
+            "-e",
+        ] + inner
+    return base + ["-e"] + inner
+
+
+def _tui_result_path() -> Path:
+    ensure_dirs()
+    fd, name = tempfile.mkstemp(
+        prefix=".tui-result.", suffix=".json", dir=str(STATE_DIR)
+    )
+    os.close(fd)
+    path = Path(name)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    atomic_write_json(path, {"action": "error", "at": now_iso()})
+    return path
+
+
+def _spawn_tui_prompt(snapshot: dict[str, Any], timeout: int) -> list[int] | None:
+    """Открывает TUI в отдельном терминале. None — терминал не найден."""
+    if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
+        return None
+
+    script = str(Path(__file__).resolve())
+    result_path = _tui_result_path()
+    if timeout and timeout > 0:
+        # Даём TUI чуть меньше времени, чем ждёт родитель: так окно
+        # успевает закрыться само, а не быть убитым.
+        child_timeout = (
+            max(1, int(timeout) - 3) if int(timeout) > 5 else int(timeout)
+        )
+    else:
+        child_timeout = 0
+    inner = [
+        sys.executable,
+        script,
+        "prompt",
+        "--tui",
+        "--result-file",
+        str(result_path),
+        "--timeout",
+        str(child_timeout),
+    ]
+
+    process: subprocess.Popen[str] | None = None
+    started_at = time.monotonic()
+    try:
+        for base in _terminal_candidates():
+            argv = _terminal_command(base, inner)
+            log(f"tui: launching terminal: {shlex.join(argv)}")
+            try:
+                process = subprocess.Popen(
+                    argv,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                    cwd=str(HOME),
+                    env=os.environ.copy(),
+                )
+            except OSError as exc:
+                log(f"tui: terminal failed: {exc}")
+                continue
+            break
+
+        if process is None:
+            return None
+
+        deadline = (
+            time.monotonic() + max(20, int(timeout) + 8) if timeout > 0 else None
+        )
+        while process.poll() is None:
+            if deadline is not None and time.monotonic() >= deadline:
+                log("tui: timeout, closing terminal")
+                process.terminate()
+                try:
+                    process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                break
+            time.sleep(0.1)
+
+        payload = read_json(result_path)
+        action = payload.get("action") if isinstance(payload, dict) else None
+        if action == "restore" and isinstance(payload.get("selected"), list):
+            selected = sorted(
+                int(value)
+                for value in payload["selected"]
+                if isinstance(value, (int, str)) and str(value).isdigit()
+            )
+            log(f"tui selection: {selected}")
+            return selected
+        if action in {"cancel", "pending"}:
+            log("tui: cancelled")
+            return []
+
+        elapsed = time.monotonic() - started_at
+        if elapsed > 1.5:
+            # Пользователь закрыл окно терминала крестиком — это отмена,
+            # а не повод показывать второй диалог.
+            log("tui: terminal closed without result")
+            return []
+        log("tui: terminal did not start the picker")
+        return None
+    finally:
+        try:
+            result_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _ui_mode(value: str | None = None) -> str:
+    mode = (value or os.environ.get("HYPR_SESSION_UI") or DEFAULT_UI).strip().lower()
+    return mode if mode in UI_MODES else DEFAULT_UI
+
+
+def ask_restore(
+    snapshot: dict[str, Any],
+    timeout: int = DEFAULT_PROMPT_TIMEOUT,
+    ui: str | None = None,
+) -> list[int]:
     rows = _dialog_rows(snapshot)
     if not rows:
         return []
-    result = zenity_prompt(rows, snapshot, timeout)
-    if result is not None:
-        return result
-    return rofi_prompt(rows, snapshot)
+
+    mode = _ui_mode(ui)
+    if mode in ("auto", "tui"):
+        if _tui_can_run_here():
+            selected = tui_prompt(rows, snapshot, timeout)
+        elif mode == "tui" or os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"):
+            selected = _spawn_tui_prompt(snapshot, timeout)
+        else:
+            selected = None
+        if selected is not None:
+            return selected
+        if mode == "tui":
+            log("tui requested, but no terminal is available")
+            return []
+
+    if mode in ("auto", "zenity"):
+        selected = zenity_prompt(rows, snapshot, timeout)
+        if selected is not None:
+            return selected
+    if mode in ("auto", "rofi"):
+        return rofi_prompt(rows, snapshot)
+    return []
 
 
 # ---------------------------------------------------------------------------
@@ -1655,7 +2772,11 @@ def cmd_start(args: argparse.Namespace) -> int:
             return 0
 
         try:
-            selected = ask_restore(snapshot, timeout=args.timeout)
+            selected = ask_restore(
+                snapshot,
+                timeout=args.timeout,
+                ui=getattr(args, "ui", None),
+            )
         except Exception as exc:  # диалог не должен блокировать сохранение навсегда
             log(f"start: prompt failed: {exc}")
             selected = []
@@ -1695,7 +2816,13 @@ def cmd_restore(args: argparse.Namespace) -> int:
             for i in range(len(snapshot.get("background") or []))
         }
     else:
-        selected = set(ask_restore(snapshot, timeout=args.timeout))
+        selected = set(
+            ask_restore(
+                snapshot,
+                timeout=args.timeout,
+                ui=getattr(args, "ui", None),
+            )
+        )
     if not selected:
         print("Ничего не выбрано.")
         return 0
@@ -1703,10 +2830,13 @@ def cmd_restore(args: argparse.Namespace) -> int:
     stats = restore_snapshot(snapshot, selected, dry_run=args.dry_run)
     if args.dry_run:
         return 0
+    color = stdout_supports_color()
     print(
-        "Готово: "
-        f"окон запущено {stats['windows_started']}, пропущено {stats['windows_skipped']}; "
-        f"фоновых запущено {stats['background_started']}, пропущено {stats['background_skipped']}."
+        paint("Готово", "green", enabled=color)
+        + f": окон запущено {stats['windows_started']}, "
+        f"пропущено {stats['windows_skipped']}; "
+        f"фоновых запущено {stats['background_started']}, "
+        f"пропущено {stats['background_skipped']}."
     )
     return 0
 
@@ -1717,39 +2847,153 @@ def cmd_list(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(snapshot, ensure_ascii=False, indent=2))
         return 0
-    print(f"Снимок сейчас: {fmt_saved_at(snapshot.get('saved_at'))}")
-    print(f"Окон: {len(snapshot['windows'])}, фоновых: {len(snapshot['background'])}")
-    for row in rows:
-        print(
-            f"[{row['kind']:10}] {row['index']:>2}  "
-            f"{shorten(row['app'], 24):<24}  {shorten(row['workspace'], 20):<20}  "
-            f"{shorten(row['detail'], 100)}"
+
+    color = stdout_supports_color()
+    width = term_width()
+    windows = [row for row in rows if row["kind"] == "window"]
+    background = [row for row in rows if row["kind"] == "background"]
+
+    print()
+    print(
+        paint("  ◈  СНИМОК СЕССИИ", "accent", enabled=color)
+        + paint(f"   {fmt_saved_at(snapshot.get('saved_at'))}", "gray", enabled=color)
+    )
+    print(paint("  " + "─" * max(20, min(width - 4, 86)), "gray", enabled=color))
+    print(
+        "  "
+        + plural_ru(len(windows), "окно", "окна", "окон")
+        + "  ·  "
+        + plural_ru(len(background), "фон", "фона", "фонов")
+    )
+    print()
+
+    if not rows:
+        print(paint("  Снимок пуст — нечего показывать.", "gray", enabled=color))
+        return 0
+
+    app_width = min(
+        30,
+        max(
+            18,
+            max((_tui_text_width(str(row["app"])) for row in rows), default=18) + 1,
+        ),
+    )
+    badges = [
+        (
+            "фон · авто"
+            if row["kind"] == "background" and row.get("autostart")
+            else "фон"
+            if row["kind"] == "background"
+            else str(row.get("workspace") or "—")
         )
+        for row in rows
+    ]
+    badge_width = min(18, max(8, max(_tui_text_width(badge) for badge in badges) + 1))
+    detail_width = max(12, width - app_width - badge_width - 14)
+    badge_by_index = {
+        int(row["index"]): badge for row, badge in zip(rows, badges)
+    }
+
+    def print_group(title: str, group: list[dict[str, Any]]) -> None:
+        if not group:
+            return
+        print(paint(f"  {title}", "yellow", enabled=color))
+        for row in group:
+            badge = badge_by_index[int(row["index"])]
+            checked = bool(row.get("checked", True))
+            mark = "[x]" if checked else "[ ]"
+            app = _tui_fit(row.get("app") or "", app_width)
+            badge_cell = _tui_fit(badge, badge_width)
+            detail = shorten(row.get("detail") or "—", detail_width)
+            print(
+                "  "
+                + paint(mark, "green" if checked else "gray", enabled=color)
+                + f" {int(row['index']):>2}  "
+                + paint(app, "bold", enabled=color)
+                + "  "
+                + paint(badge_cell, "magenta", enabled=color)
+                + "  "
+                + paint(detail, "gray", enabled=color)
+            )
+        print()
+
+    print_group("ОКНА", windows)
+    print_group("ФОНОВЫЕ ПРОЦЕССЫ", background)
+    print(
+        paint("  hypr-session restore", "accent", enabled=color)
+        + paint("   — открыть TUI и выбрать, что вернуть", "gray", enabled=color)
+    )
     return 0
 
 
-def cmd_status(args: argparse.Namespace) -> int:
-    snapshot = read_json(SNAPSHOT_FILE)
-    print(f"Каталог состояния: {STATE_DIR}")
-    print(f"Текущая загрузка: {boot_id()}")
-    print(f"Отвечено на вопрос: {prompted_boot() or 'нет'}")
-    if isinstance(snapshot, dict):
-        print(f"Снимок: {fmt_saved_at(snapshot.get('saved_at'))} (boot {snapshot.get('boot_id')})")
-        print(f"  окон: {len(snapshot.get('windows') or [])}")
-        print(f"  фоновых: {len(snapshot.get('background') or [])}")
-    else:
-        print("Снимок: нет")
-
+def _watcher_running() -> bool:
     try:
         with open(WATCH_LOCK, "w") as fh:
             try:
                 fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                print("Watcher: не запущен")
                 fcntl.flock(fh, fcntl.LOCK_UN)
+                return False
             except BlockingIOError:
-                print("Watcher: запущен")
+                return True
     except OSError:
-        pass
+        return False
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    snapshot = read_json(SNAPSHOT_FILE)
+    color = stdout_supports_color()
+    width = term_width()
+    current_boot = boot_id()
+    watcher = _watcher_running()
+    prompted = prompted_boot() == current_boot
+
+    print()
+    print(
+        paint("  ◈  HYPR-SESSION", "accent", enabled=color)
+        + paint("   восстановление окон после перезагрузки", "gray", enabled=color)
+    )
+    print(paint("  " + "─" * max(20, min(width - 4, 86)), "gray", enabled=color))
+
+    def line(label: str, value: str, *styles: str) -> None:
+        print(
+            "  "
+            + paint(_tui_fit(label, 12), "gray", enabled=color)
+            + "  "
+            + paint(value, *styles, enabled=color)
+        )
+
+    if isinstance(snapshot, dict):
+        windows = len(snapshot.get("windows") or [])
+        background = len(snapshot.get("background") or [])
+        line(
+            "Снимок",
+            f"{fmt_saved_at(snapshot.get('saved_at'))}  ·  "
+            f"{plural_ru(windows, 'окно', 'окна', 'окон')}  ·  "
+            f"{plural_ru(background, 'фон', 'фона', 'фонов')}",
+            "bold",
+        )
+        snap_boot = str(snapshot.get("boot_id") or "")
+        origin = "текущая" if snap_boot == current_boot else "прошлая"
+        line("Загрузка", f"{origin}  ·  {snap_boot[:8] or 'unknown'}", "gray")
+    else:
+        line("Снимок", "нет — он появится при следующем изменении окон", "gray")
+
+    line(
+        "Watcher",
+        "● работает" if watcher else "○ не запущен",
+        "green" if watcher else "red",
+    )
+    line(
+        "Вопрос",
+        "уже задан в этой загрузке" if prompted else "ещё не задан",
+        "green" if prompted else "gray",
+    )
+    line("Каталог", str(STATE_DIR), "gray")
+    print()
+    print(
+        paint("  hypr-session restore", "accent", enabled=color)
+        + paint("   — выбрать приложения и вернуть сессию", "gray", enabled=color)
+    )
     return 0
 
 
@@ -1758,7 +3002,51 @@ def cmd_prompt(args: argparse.Namespace) -> int:
     if not isinstance(snapshot, dict):
         print("Снимок не найден.")
         return 1
-    selected = ask_restore(snapshot, timeout=args.timeout)
+
+    if getattr(args, "tui", False):
+        if not _tui_can_run_here():
+            print("TUI требует интерактивный терминал.", file=sys.stderr)
+            return 1
+        rows = _dialog_rows(snapshot)
+        if not rows:
+            print("В снимке нечего восстанавливать.")
+            return 0
+        result_file = (
+            Path(args.result_file) if getattr(args, "result_file", None) else None
+        )
+        if result_file is not None:
+            atomic_write_json(result_file, {"action": "error", "at": now_iso()})
+        selected = tui_prompt(
+            rows,
+            snapshot,
+            timeout=args.timeout,
+            result_file=result_file,
+        )
+        if selected is None:
+            if result_file is not None:
+                atomic_write_json(result_file, {"action": "error", "at": now_iso()})
+            print("Не удалось запустить TUI.", file=sys.stderr)
+            return 1
+        if result_file is not None:
+            atomic_write_json(
+                result_file,
+                {
+                    "action": "restore" if selected else "cancel",
+                    "selected": selected,
+                    "at": now_iso(),
+                },
+            )
+        print(
+            "Выбрано: "
+            + (", ".join(map(str, selected)) if selected else "ничего")
+        )
+        return 0
+
+    selected = ask_restore(
+        snapshot,
+        timeout=args.timeout,
+        ui=getattr(args, "ui", None),
+    )
     print("Выбрано: " + (", ".join(map(str, selected)) if selected else "ничего"))
     return 0
 
@@ -1784,12 +3072,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_start.add_argument("--delay", type=float, default=DEFAULT_DELAY)
     p_start.add_argument("--interval", type=float, default=DEFAULT_INTERVAL)
     p_start.add_argument("--timeout", type=int, default=DEFAULT_PROMPT_TIMEOUT)
+    p_start.add_argument(
+        "--ui",
+        choices=UI_MODES,
+        default=None,
+        help="интерфейс вопроса: auto (TUI → zenity → rofi), tui, zenity, rofi",
+    )
     p_start.set_defaults(func=cmd_start)
 
     p_restore = sub.add_parser("restore", help="восстановить снимок")
     p_restore.add_argument("--all", action="store_true", help="восстановить всё без вопроса")
     p_restore.add_argument("--dry-run", action="store_true", help="только показать план")
     p_restore.add_argument("--timeout", type=int, default=DEFAULT_PROMPT_TIMEOUT)
+    p_restore.add_argument(
+        "--ui",
+        choices=UI_MODES,
+        default=None,
+        help="интерфейс выбора: auto (TUI → zenity → rofi), tui, zenity, rofi",
+    )
     p_restore.set_defaults(func=cmd_restore)
 
     p_list = sub.add_parser("list", help="показать текущий снимок")
@@ -1801,6 +3101,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_prompt = sub.add_parser("prompt", help="только показать диалог")
     p_prompt.add_argument("--timeout", type=int, default=30)
+    p_prompt.add_argument("--tui", action="store_true", help="только TUI (внутреннее)")
+    p_prompt.add_argument("--result-file", default=None, help=argparse.SUPPRESS)
+    p_prompt.add_argument(
+        "--ui",
+        choices=UI_MODES,
+        default=None,
+        help="интерфейс: auto, tui, zenity, rofi",
+    )
     p_prompt.set_defaults(func=cmd_prompt)
 
     return parser

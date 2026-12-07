@@ -490,6 +490,13 @@ hl.window_rule({
 	match = { title = "^(Save File)$" },
 	float = true,
 })
+-- TUI восстановления сессии: аккуратное окно по центру.
+hl.window_rule({
+	name = "float-hypr-session",
+	match = { class = "^(hypr-session)$" },
+	float = true,
+	center = true,
+})
 
 --Полупразрачная главная страница firefox
 hl.window_rule({

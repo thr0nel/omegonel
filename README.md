@@ -414,15 +414,19 @@ qs ipc -c desktop call lyrics refresh
 
 `hypr-session` каждые 3 секунды сохраняет снимок окон (класс, заголовок, стол,
 геометрия, команда запуска) и фоновых процессов. При следующем входе
-показывает список «что открыть» (zenity или rofi) и расставляет окна по рабочим
-столам.
+открывает **TUI** со списком «что вернуть» и расставляет окна по рабочим
+столам. Если терминал недоступен, автоматически используется zenity или rofi.
 
 ```bash
 hypr-session status     # состояние watcher и снимка
 hypr-session save       # сохранить сейчас
 hypr-session list       # что попадёт в снимок
-hypr-session restore    # восстановить вручную
+hypr-session restore    # открыть TUI и восстановить вручную
 ```
+
+В TUI: `↑/↓` или `j/k` — двигаться, `Space` — галочка, `A`/`N` — отметить
+всё/ничего, `/` — поиск, `Enter` — восстановить, `Esc`/`Q` — отмена.
+Интерфейс можно выбрать флагом `--ui tui|zenity|rofi|auto`.
 
 Снимок: `~/.local/state/hypr-session-restore/snapshot.json`.
 Настройки: `~/.config/hypr-session-restore/`.
