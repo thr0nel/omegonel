@@ -131,6 +131,9 @@ cd ~/storage/omegonel
 Убрать автозапуск, меню, биндинги и расширение Firefox:
 `~/.local/share/runecast/uninstall.sh`.
 
+Проект также живёт отдельным репозиторием:
+<https://github.com/thr0nel/runecast> — его можно поставить независимо от rice.
+
 ### RuneCast для Firefox
 
 В `runecast/firefox/` лежит расширение, которое открывает то же поле рун
