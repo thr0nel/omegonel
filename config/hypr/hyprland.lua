@@ -155,7 +155,10 @@ hl.config({
 		},
 	},
 	cursor = {
-		no_hardware_cursors = has_nvidia,
+		-- На телефонах (freedreno/Adreno) аппаратный курсор часто не рисуется.
+		no_hardware_cursors = has_nvidia or is_mobile,
+		-- Не скрывать курсор после касания экрана.
+		hide_on_touch = false,
 		-- hyprcursor без явной темы подхватывает ЛЮБУЮ найденную тему;
 		-- оставшаяся от старого screenshot-хака тема "empty" делала курсор
 		-- полностью прозрачным. Всегда используем Xcursor-тему из XCURSOR_THEME.
