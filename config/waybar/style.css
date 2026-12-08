@@ -439,3 +439,29 @@ tooltip label {
     margin: 0 1px;
 }
 
+
+/* Mobile: крупнее таблетки и шрифт */
+window#waybar {
+    font-size: 17px;
+}
+#custom-sysinfo, #custom-clock, #custom-lang, #custom-notifications,
+#custom-mpris, #custom-battery, #pulseaudio, #custom-control,
+#custom-audio_toggle, .modules-center, #workspaces button {
+    min-height: 38px;
+    font-size: 16px;
+}
+#custom-sysinfo.full-cpu, #custom-sysinfo.full-gpu {
+    min-height: 36px;
+}
+#workspaces button label {
+    min-height: 32px;
+}
+#custom-control {
+    min-width: 24px;
+    padding: 0 7px;
+}
+#custom-mpris.empty, #custom-battery.empty, #custom-notifications.empty {
+    min-height: 0;
+    padding: 0;
+    margin: 0;
+}

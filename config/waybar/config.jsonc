@@ -6,6 +6,7 @@
     // Меняете style.css — сверяйтесь с PILL_HEIGHTS.md.
     "layer": "top",
     "position": "top",
+    "height": 46,
     "exclusive": true,
     "spacing": 10,
     "margin-top": 6,

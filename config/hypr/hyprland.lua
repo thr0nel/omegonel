@@ -191,8 +191,8 @@ hl.config({ render = { expand_undersized_textures = false } })
 
 hl.config({
 	general = {
-		gaps_in = 10,
-		gaps_out = 50,
+		gaps_in = is_mobile and 3 or 10,
+		gaps_out = is_mobile and 6 or 50,
 		border_size = 0,
 		resize_on_border = true,
 		allow_tearing = false,

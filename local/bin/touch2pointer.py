@@ -30,7 +30,7 @@ JUMP_DELAY = 0.12
 PINCH_STEP = 60.0
 SCROLL_STEP = 50.0
 SCROLL_START = 30.0
-HI_SENS = 1.5
+HI_SENS = 1.0
 
 
 def read_config():
@@ -341,11 +341,13 @@ def main():
                                 dx = 0.0
                                 dy = 0.0
                             if single_scroll:
-                                hi = int(dy * HI_SENS)
+                                single_acc_x = 0.5 * single_acc_x + 0.5 * dx
+                                single_acc_y = 0.5 * single_acc_y + 0.5 * dy
+                                hi = max(-24, min(24, int(single_acc_y * HI_SENS)))
                                 if hi:
                                     ui.write(ecodes.EV_REL, ecodes.REL_WHEEL_HI_RES, hi)
                                     ui.syn()
-                                hix = int(dx * HI_SENS)
+                                hix = max(-24, min(24, int(single_acc_x * HI_SENS)))
                                 if hix:
                                     ui.write(ecodes.EV_REL, ecodes.REL_HWHEEL_HI_RES, hix)
                                     ui.syn()
@@ -383,11 +385,13 @@ def main():
                                     pinch_acc -= steps * PINCH_STEP
                             else:
                                 pinch_acc = 0.0
-                                hi = int(dcy * HI_SENS)
+                                scroll_acc_x = 0.5 * scroll_acc_x + 0.5 * dcx
+                                scroll_acc_y = 0.5 * scroll_acc_y + 0.5 * dcy
+                                hi = max(-24, min(24, int(scroll_acc_y * HI_SENS)))
                                 if hi:
                                     ui.write(ecodes.EV_REL, ecodes.REL_WHEEL_HI_RES, hi)
                                     ui.syn()
-                                hix = int(dcx * HI_SENS)
+                                hix = max(-24, min(24, int(scroll_acc_x * HI_SENS)))
                                 if hix:
                                     ui.write(ecodes.EV_REL, ecodes.REL_HWHEEL_HI_RES, hix)
                                     ui.syn()
