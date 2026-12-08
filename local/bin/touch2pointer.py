@@ -30,6 +30,7 @@ JUMP_DELAY = 0.12
 PINCH_STEP = 60.0
 SCROLL_STEP = 50.0
 SCROLL_START = 30.0
+HI_SENS = 4.0
 
 
 def read_config():
@@ -209,8 +210,9 @@ def main():
     dev.grab()
 
     caps = {
-        ecodes.EV_REL: [ecodes.REL_X, ecodes.REL_Y, ecodes.REL_WHEEL,
-                        ecodes.REL_HWHEEL],
+        ecodes.EV_REL: [ecodes.REL_X, ecodes.REL_Y,
+                        ecodes.REL_WHEEL, ecodes.REL_HWHEEL,
+                        ecodes.REL_WHEEL_HI_RES, ecodes.REL_HWHEEL_HI_RES],
         ecodes.EV_KEY: [ecodes.BTN_LEFT, ecodes.KEY_LEFTCTRL],
     }
     ui = UInput(caps, name="touch2pointer", version=1)
@@ -336,16 +338,14 @@ def main():
                                 if single_start is not None:
                                     move_cursor(*to_logical(single_start[0], single_start[1]))
                             if single_scroll:
-                                single_acc_x += dx
-                                single_acc_y += dy
-                                sy = int(single_acc_y / SCROLL_STEP)
-                                sx = int(single_acc_x / SCROLL_STEP)
-                                if sy:
-                                    wheel(sy)
-                                    single_acc_y -= sy * SCROLL_STEP
-                                if sx:
-                                    hwheel(sx)
-                                    single_acc_x -= sx * SCROLL_STEP
+                                hi = int(dy * HI_SENS)
+                                if hi:
+                                    ui.write(ecodes.EV_REL, ecodes.REL_WHEEL_HI_RES, hi)
+                                    ui.syn()
+                                hix = int(dx * HI_SENS)
+                                if hix:
+                                    ui.write(ecodes.EV_REL, ecodes.REL_HWHEEL_HI_RES, hix)
+                                    ui.syn()
                     else:
                         pending = None
                         click_blocked = True
@@ -380,16 +380,14 @@ def main():
                                     pinch_acc -= steps * PINCH_STEP
                             else:
                                 pinch_acc = 0.0
-                                scroll_acc_x += dcx
-                                scroll_acc_y += dcy
-                                sy = int(scroll_acc_y / SCROLL_STEP)
-                                sx = int(scroll_acc_x / SCROLL_STEP)
-                                if sy:
-                                    wheel(sy)
-                                    scroll_acc_y -= sy * SCROLL_STEP
-                                if sx:
-                                    hwheel(sx)
-                                    scroll_acc_x -= sx * SCROLL_STEP
+                                hi = int(dcy * HI_SENS)
+                                if hi:
+                                    ui.write(ecodes.EV_REL, ecodes.REL_WHEEL_HI_RES, hi)
+                                    ui.syn()
+                                hix = int(dcx * HI_SENS)
+                                if hix:
+                                    ui.write(ecodes.EV_REL, ecodes.REL_HWHEEL_HI_RES, hix)
+                                    ui.syn()
 
         if pending and active_count == 1 and not pinch and not single_scroll:
             if time.monotonic() >= pending[2]:
