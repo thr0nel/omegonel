@@ -42,8 +42,14 @@ def find_device():
         try:
             dev = InputDevice(path)
             caps = dev.capabilities()
-            ab = set(ev[0] for ev in caps.get(ecodes.EV_ABS, []))
-            kk = set(ev[0] for ev in caps.get(ecodes.EV_KEY, []))
+            ab = set(
+                item[0] if isinstance(item, (tuple, list)) else item
+                for item in caps.get(ecodes.EV_ABS, [])
+            )
+            kk = set(
+                item[0] if isinstance(item, (tuple, list)) else item
+                for item in caps.get(ecodes.EV_KEY, [])
+            )
             if (ecodes.ABS_MT_POSITION_X in ab
                     and ecodes.ABS_MT_POSITION_Y in ab
                     and ecodes.BTN_TOUCH in kk):
