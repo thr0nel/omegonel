@@ -81,7 +81,7 @@ restart_osk() {
     pkill -x wvkbd-mobintl 2>/dev/null || true
     sleep 0.5
     if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
-        nohup wvkbd-mobintl -L 220 --no-feedback >/dev/null 2>&1 &
+        nohup wvkbd-mobintl -L 220 >/dev/null 2>&1 &
     fi
 }
 
