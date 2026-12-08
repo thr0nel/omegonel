@@ -29,6 +29,7 @@ TAP_THRESHOLD = 40.0
 JUMP_DELAY = 0.12
 PINCH_STEP = 60.0
 SCROLL_STEP = 50.0
+SCROLL_START = 30.0
 
 
 def read_config():
@@ -219,6 +220,9 @@ def main():
     active_count = 0
     single = False
     single_moved = 0.0
+    single_scroll = False
+    single_acc_x = 0.0
+    single_acc_y = 0.0
     last_x = last_y = None
     pending = None
     click_blocked = False
@@ -285,11 +289,15 @@ def main():
                     n = len(act)
                     active_count = n
                     if n == 0:
-                        if single and single_moved < TAP_THRESHOLD and not click_blocked:
+                        if (single and not single_scroll
+                                and single_moved < TAP_THRESHOLD
+                                and not click_blocked):
                             if pending:
                                 move_cursor(*to_logical(pending[0], pending[1]))
                             click()
                         single = False
+                        single_scroll = False
+                        single_acc_x = single_acc_y = 0.0
                         pending = None
                         click_blocked = False
                         pinch = False
@@ -307,17 +315,37 @@ def main():
                         s, x, y = act[0]
                         if not single:
                             single = True
+                            single_scroll = False
                             single_moved = 0.0
+                            single_acc_x = single_acc_y = 0.0
                             last_x, last_y = x, y
                             pending = (x, y, time.monotonic() + JUMP_DELAY)
                         else:
-                            if last_x is not None:
-                                single_moved += abs(x - last_x) + abs(y - last_y)
+                            dx = x - last_x if last_x is not None else 0.0
+                            dy = y - last_y if last_y is not None else 0.0
+                            single_moved += abs(dx) + abs(dy)
                             last_x, last_y = x, y
+                            if not single_scroll and single_moved > SCROLL_START:
+                                single_scroll = True
+                                pending = None
+                                single_acc_x = single_acc_y = 0.0
+                            if single_scroll:
+                                single_acc_x += dx
+                                single_acc_y += dy
+                                sy = int(single_acc_y / SCROLL_STEP)
+                                sx = int(single_acc_x / SCROLL_STEP)
+                                if sy:
+                                    wheel(sy)
+                                    single_acc_y -= sy * SCROLL_STEP
+                                if sx:
+                                    hwheel(sx)
+                                    single_acc_x -= sx * SCROLL_STEP
                     else:
                         pending = None
                         click_blocked = True
                         single = False
+                        single_scroll = False
+                        single_acc_x = single_acc_y = 0.0
                         last_x = last_y = None
                         (_, x1, y1), (_, x2, y2) = act[0], act[1]
                         dist = ((x1 - x2) ** 2 + (y1 - y2) ** 2) ** 0.5
@@ -356,7 +384,7 @@ def main():
                                     hwheel(sx)
                                     scroll_acc_x -= sx * SCROLL_STEP
 
-        if pending and active_count == 1 and not pinch:
+        if pending and active_count == 1 and not pinch and not single_scroll:
             if time.monotonic() >= pending[2]:
                 move_cursor(*to_logical(pending[0], pending[1]))
                 pending = None
