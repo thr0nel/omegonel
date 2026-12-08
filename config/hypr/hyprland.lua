@@ -271,8 +271,8 @@ end
 hl.bind(mainMod .. " + B", hl.dsp.exec_cmd(browser))
 hl.bind(mainMod .. " + F", hl.dsp.window.fullscreen({ mode = 0 }))
 hl.bind(mainMod .. " + R", hl.dsp.exec_cmd("pgrep -x rofi >/dev/null && pkill -x rofi || " .. menu))
-hl.bind("SUPER + Tab", hl.dsp.exec_cmd("hyprlock"))
--- Короткое нажатие Power: блокировка + экран off (как сон на телефоне)
+hl.bind("SUPER + Tab", hl.dsp.exec_cmd(home .. "/.local/bin/power-sleep.sh"))
+-- Короткое нажатие Power: настоящий suspend (s2idle)
 hl.bind("XF86PowerOff", hl.dsp.exec_cmd(home .. "/.local/bin/power-sleep.sh"), { locked = true })
 
 -- Меню выхода
