@@ -28,6 +28,7 @@ FALLBACK_H = 720.0
 TAP_THRESHOLD = 40.0
 JUMP_DELAY = 0.12
 PINCH_STEP = 60.0
+SCROLL_STEP = 50.0
 
 
 def read_config():
@@ -207,7 +208,8 @@ def main():
     dev.grab()
 
     caps = {
-        ecodes.EV_REL: [ecodes.REL_X, ecodes.REL_Y, ecodes.REL_WHEEL],
+        ecodes.EV_REL: [ecodes.REL_X, ecodes.REL_Y, ecodes.REL_WHEEL,
+                        ecodes.REL_HWHEEL],
         ecodes.EV_KEY: [ecodes.BTN_LEFT, ecodes.KEY_LEFTCTRL],
     }
     ui = UInput(caps, name="touch2pointer", version=1)
@@ -223,6 +225,9 @@ def main():
     pinch = False
     pinch_last = None
     pinch_acc = 0.0
+    scroll_last = None
+    scroll_acc_x = 0.0
+    scroll_acc_y = 0.0
     last_geom = 0.0
 
     def click():
@@ -241,6 +246,20 @@ def main():
         ui.write(ecodes.EV_REL, ecodes.REL_WHEEL, steps)
         ui.syn()
         ui.write(ecodes.EV_KEY, ecodes.KEY_LEFTCTRL, 0)
+        ui.syn()
+
+    def wheel(steps):
+        steps = max(-5, min(5, steps))
+        if steps == 0:
+            return
+        ui.write(ecodes.EV_REL, ecodes.REL_WHEEL, steps)
+        ui.syn()
+
+    def hwheel(steps):
+        steps = max(-5, min(5, steps))
+        if steps == 0:
+            return
+        ui.write(ecodes.EV_REL, ecodes.REL_HWHEEL, steps)
         ui.syn()
 
     while True:
@@ -276,11 +295,15 @@ def main():
                         pinch = False
                         pinch_last = None
                         pinch_acc = 0.0
+                        scroll_last = None
+                        scroll_acc_x = scroll_acc_y = 0.0
                         last_x = last_y = None
                     elif n == 1:
                         pinch = False
                         pinch_last = None
                         pinch_acc = 0.0
+                        scroll_last = None
+                        scroll_acc_x = scroll_acc_y = 0.0
                         s, x, y = act[0]
                         if not single:
                             single = True
@@ -298,17 +321,40 @@ def main():
                         last_x = last_y = None
                         (_, x1, y1), (_, x2, y2) = act[0], act[1]
                         dist = ((x1 - x2) ** 2 + (y1 - y2) ** 2) ** 0.5
+                        cx = (x1 + x2) / 2.0
+                        cy = (y1 + y2) / 2.0
                         if not pinch:
                             pinch = True
                             pinch_last = dist
                             pinch_acc = 0.0
+                            scroll_last = (cx, cy)
+                            scroll_acc_x = scroll_acc_y = 0.0
                         else:
-                            pinch_acc += dist - pinch_last
+                            d_dist = dist - pinch_last
                             pinch_last = dist
-                            steps = int(pinch_acc / PINCH_STEP)
-                            if steps:
-                                ctrl_wheel(steps)
-                                pinch_acc -= steps * PINCH_STEP
+                            dcx = cx - scroll_last[0]
+                            dcy = cy - scroll_last[1]
+                            scroll_last = (cx, cy)
+                            # изменение расстояния -> pinch, общий сдвиг -> scroll
+                            if abs(d_dist) > abs(dcx) + abs(dcy):
+                                pinch_acc += d_dist
+                                scroll_acc_x = scroll_acc_y = 0.0
+                                steps = int(pinch_acc / PINCH_STEP)
+                                if steps:
+                                    ctrl_wheel(steps)
+                                    pinch_acc -= steps * PINCH_STEP
+                            else:
+                                pinch_acc = 0.0
+                                scroll_acc_x += dcx
+                                scroll_acc_y += dcy
+                                sy = int(scroll_acc_y / SCROLL_STEP)
+                                sx = int(scroll_acc_x / SCROLL_STEP)
+                                if sy:
+                                    wheel(sy)
+                                    scroll_acc_y -= sy * SCROLL_STEP
+                                if sx:
+                                    hwheel(sx)
+                                    scroll_acc_x -= sx * SCROLL_STEP
 
         if pending and active_count == 1 and not pinch:
             if time.monotonic() >= pending[2]:
