@@ -3,5 +3,7 @@
 if pgrep -x wvkbd-mobintl >/dev/null 2>&1; then
     pkill -x wvkbd-mobintl
 else
-    exec wvkbd-mobintl -L 220
+    exec wvkbd-mobintl -L 220 \
+        --press ffd60a --press-sp ffd60a \
+        --text-press 000000 --text-press-sp 000000
 fi
