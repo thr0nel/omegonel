@@ -223,6 +223,7 @@ def main():
     single_scroll = False
     single_acc_x = 0.0
     single_acc_y = 0.0
+    single_start = None
     last_x = last_y = None
     pending = None
     click_blocked = False
@@ -298,6 +299,7 @@ def main():
                         single = False
                         single_scroll = False
                         single_acc_x = single_acc_y = 0.0
+                        single_start = None
                         pending = None
                         click_blocked = False
                         pinch = False
@@ -318,6 +320,7 @@ def main():
                             single_scroll = False
                             single_moved = 0.0
                             single_acc_x = single_acc_y = 0.0
+                            single_start = (x, y)
                             last_x, last_y = x, y
                             pending = (x, y, time.monotonic() + JUMP_DELAY)
                         else:
@@ -329,6 +332,9 @@ def main():
                                 single_scroll = True
                                 pending = None
                                 single_acc_x = single_acc_y = 0.0
+                                # колесо должно уйти в окно под пальцем
+                                if single_start is not None:
+                                    move_cursor(*to_logical(single_start[0], single_start[1]))
                             if single_scroll:
                                 single_acc_x += dx
                                 single_acc_y += dy
@@ -346,6 +352,7 @@ def main():
                         single = False
                         single_scroll = False
                         single_acc_x = single_acc_y = 0.0
+                        single_start = None
                         last_x = last_y = None
                         (_, x1, y1), (_, x2, y2) = act[0], act[1]
                         dist = ((x1 - x2) ** 2 + (y1 - y2) ** 2) ** 0.5
