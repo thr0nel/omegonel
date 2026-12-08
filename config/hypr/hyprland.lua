@@ -91,6 +91,10 @@ hl.on("hyprland.start", function()
 		hl.exec_cmd("sleep 1; exec hyprlock --immediate-render")
 	end
 	hl.exec_cmd("waybar")
+	-- OnePlus Alert Slider: позиции 0/1/2 -> рабочие столы 1/2/3
+	if is_mobile then
+		hl.exec_cmd(home .. "/.local/bin/alert-slider.py")
+	end
 	-- иконки приложений на индикаторах рабочих столов waybar
 	hl.exec_cmd(home .. "/.config/waybar/scripts/workspace_apps.py")
 	-- все панели Quickshell одним процессом: уведомления и история,
