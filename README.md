@@ -19,13 +19,22 @@ NVIDIA и гибридной графикой**, включая **ASUS ROG / TUF
 # 1. Зависимости установщика
 sudo pacman -S --needed git rsync base-devel
 
-# 2. Клонировать репозиторий
-git clone https://github.com/thr0nel/omegonel.git ~/storage/omegonel
+# 2. Клонировать репозиторий или обновить уже существующий клон
+if [[ -d ~/storage/omegonel/.git ]]; then
+    git -C ~/storage/omegonel pull --ff-only
+else
+    git clone https://github.com/thr0nel/omegonel.git ~/storage/omegonel
+fi
 
 # 3. Запустить интерактивный установщик
 cd ~/storage/omegonel
 ./install.sh
 ```
+
+Если это git-клон, `install.sh` перед стартом сам делает
+`git pull --ff-only` и перезапускается с новой версией. Локальные изменения
+и локальные коммиты он не трогает — в этом случае обновитесь вручную.
+Отключить автообновление: `--no-self-update`.
 
 Установщик:
 
@@ -54,7 +63,7 @@ cd ~/storage/omegonel
 * **Полная установка — Yes for all** — пакеты + конфиги без вопросов;
 * **Полная установка — с подтверждениями** — спрашивает перед группами пакетов;
 * **Только конфиги** — если пакеты уже стоят;
-* **Обновить конфиги** — `git pull` уже сделан, пакеты не трогать;
+* **Обновить конфиги** — сначала сам делает `git pull --ff-only`, пакеты не трогает;
 * **Dry-run**, **восстановление из бэкапа**, **бэкап**, **диагностика**,
   **настройки** (файловый менеджер, редактор, `--with-rgb`, `--with-shutdown`,
   `--with-plymouth`, `--with-autologin`, `--no-chsh`, `--clean`, `--verbose`)
@@ -66,7 +75,7 @@ cd ~/storage/omegonel
 ./install.sh --no-packages   # только конфиги
 ./install.sh --yes           # без вопросов
 ./install.sh --dry-run       # посмотреть план
-./install.sh --update        # после git pull, без пакетов
+./install.sh --update        # git pull + конфиги, без пакетов
 ./install.sh --with-rgb      # OpenRGB + калибровка подсветки
 ./install.sh --with-runecast # RuneCast: руны на рабочем столе + автозапуск
 ./install.sh --with-shutdown # плавное выключение + тихий boot
@@ -78,6 +87,7 @@ cd ~/storage/omegonel
 ./install.sh --editor=code           # nvim|code|zed|helix|kate|emacs|none
 ./install.sh --no-chsh       # не делать zsh оболочкой входа
 ./install.sh --uninstall     # восстановить из резервной копии
+./install.sh --no-self-update # не делать git pull перед установкой
 ```
 
 Лог установки: `/tmp/omegonel_install_$USER.log` (у каждого пользователя свой).

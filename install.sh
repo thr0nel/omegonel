@@ -7,9 +7,12 @@
 #  /tmp/omegonel_install_<пользователь>.log, чтобы терминал оставался чистым.
 #
 #  Быстрый старт:
-#      git clone https://github.com/mrdemonok486-max/omegonel.git
+#      git clone https://github.com/thr0nel/omegonel.git
 #      cd omegonel
 #      ./install.sh
+#
+#  Если это git-клон, установщик перед запуском сам делает git pull --ff-only
+#  (отключается флагом --no-self-update).
 #
 #  Меню (запуск без аргументов):
 #      Полная установка — Yes for all
@@ -36,12 +39,16 @@
 #      --no-chsh          не менять оболочку входа
 #      --no-tui           без меню/прогресс-бара, обычный вывод
 #      --clean            удалять файлы, которых больше нет в репозитории
+#      --no-self-update   не делать git pull перед установкой
 #      --verbose          писать выполненные команды в лог
 #      -h, --help         справка
 # ============================================================================
 set -euo pipefail
 
 VERSION="3.3.0"
+
+# Аргументы нужны как есть, если установщик перезапустит себя после git pull.
+ORIG_ARGS=("$@")
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -80,6 +87,7 @@ NO_HW=0
 NO_TUI=0
 CLEAN=0
 VERBOSE=0
+NO_SELF_UPDATE=0
 INTERACTIVE=0
 TTY=0
 UI_TTY=0
@@ -122,6 +130,7 @@ usage() {
   ./install.sh --with-shutdown  кинематографичное выключение + тихий boot
   ./install.sh --with-plymouth  чёрный Plymouth (включает --with-shutdown)
   ./install.sh --with-autologin автологин SDDM + hyprlock после входа
+  ./install.sh --no-self-update не делать git pull перед установкой
   ./install.sh --no-hw          не трогать udev/группы/сервисы оборудования
   ./install.sh --file-manager=dolphin   yazi|dolphin|nautilus|thunar|pcmanfm|none
   ./install.sh --editor=code            nvim|code|zed|helix|kate|emacs|none
@@ -162,6 +171,7 @@ for arg in "$@"; do
         --no-lyrics-asr)
             LYRICS_ASR=0; LYRICS_ASR_SET=1 ;;
         --no-tui)                  NO_TUI=1; SKIP_MENU=1 ;;
+        --no-self-update)          NO_SELF_UPDATE=1 ;;
         --clean)                   CLEAN=1 ;;
         --verbose|-v)              VERBOSE=1 ;;
         -h|--help)                 usage; exit 0 ;;
@@ -2536,6 +2546,71 @@ do_uninstall() {
     remove_shutdown_root
     remove_sddm_autologin
 }
+
+# ---------------------------------------------------------------------------
+#  Автообновление репозитория
+# ---------------------------------------------------------------------------
+#  Частая причина «у меня старый rice»: установщик запускают из клона, который
+#  давно не обновляли (git clone в занятую папку падает, а ./install.sh всё
+#  равно стартует). Поэтому перед меню подтягиваем origin, но только
+#  fast-forward и только если рабочее дерево чистое — чужие правки не трогаем.
+maybe_self_update() {
+    (( NO_SELF_UPDATE )) && return 0
+    (( DRY_RUN )) && return 0
+    [[ -d "$REPO_DIR/.git" ]] || return 0
+
+    if ! command -v git >/dev/null 2>&1; then
+        info "git не найден — автообновление пропущено"
+        return 0
+    fi
+
+    local upstream
+    upstream="$(git -C "$REPO_DIR" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)"
+    if [[ -z "$upstream" ]]; then
+        info "у репозитория нет upstream — автообновление пропущено"
+        return 0
+    fi
+
+    if [[ -n "$(git -C "$REPO_DIR" status --porcelain --untracked-files=no 2>/dev/null)" ]]; then
+        warn "в репозитории есть локальные изменения — автообновление пропущено"
+        return 0
+    fi
+
+    if ! git -C "$REPO_DIR" fetch --quiet --prune origin 2>/dev/null; then
+        warn "не удалось проверить обновления (нет сети?) — продолжаю с текущей версией"
+        return 0
+    fi
+
+    local local_sha remote_sha
+    local_sha="$(git -C "$REPO_DIR" rev-parse HEAD 2>/dev/null || true)"
+    remote_sha="$(git -C "$REPO_DIR" rev-parse '@{u}' 2>/dev/null || true)"
+    [[ -n "$local_sha" && -n "$remote_sha" ]] || return 0
+    [[ "$local_sha" == "$remote_sha" ]] && return 0
+
+    if git -C "$REPO_DIR" merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+        info "есть локальные коммиты — автообновление пропущено (сделайте git push)"
+        return 0
+    fi
+    if ! git -C "$REPO_DIR" merge-base --is-ancestor "$local_sha" "$remote_sha" 2>/dev/null; then
+        warn "локальная и удалённая ветки разошлись — обновите вручную: git -C $REPO_DIR pull"
+        return 0
+    fi
+
+    say "Обновление репозитория"
+    if ! git -C "$REPO_DIR" pull --ff-only --quiet; then
+        warn "git pull не удался — продолжаю с текущей версией"
+        return 0
+    fi
+    ok "репозиторий обновлён: ${local_sha:0:7} → $(git -C "$REPO_DIR" rev-parse --short HEAD)"
+
+    # install.sh и скрипты в памяти уже старые — перезапускаемся с новыми.
+    if [[ "${OMEGONEL_SELF_UPDATED:-0}" != 1 ]]; then
+        info "перезапуск установщика с обновлённой версией"
+        exec env OMEGONEL_SELF_UPDATED=1 bash "$REPO_DIR/install.sh" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+    fi
+}
+
+maybe_self_update
 
 # ---------------------------------------------------------------------------
 #  main

@@ -18,15 +18,23 @@ sudo pacman -S --needed git rsync base-devel
 
 ## 2. Клонирование
 
-Репозиторий: <https://github.com/mrdemonok486-max/omegonel>
+Репозиторий: <https://github.com/thr0nel/omegonel>
 
 ```bash
-git clone https://github.com/mrdemonok486-max/omegonel.git ~/storage/omegonel
+# первый раз
+git clone https://github.com/thr0nel/omegonel.git ~/storage/omegonel
+
+# если клон уже есть — просто обновите его
+git -C ~/storage/omegonel pull --ff-only
 cd ~/storage/omegonel
 ```
 
 Можно клонировать в любое место: `omegonel` запоминает путь в
 `~/.config/omegonel/repo.path`.
+
+При запуске из git-клона `install.sh` сам делает `git pull --ff-only` и при
+наличии обновлений перезапускается. Отключить:
+`./install.sh --no-self-update`.
 
 ## 3. Установка
 
@@ -132,7 +140,7 @@ Enter — выбрать; можно также ввести номер пунк
 ./install.sh --dry-run                 # посмотреть план
 ./install.sh --yes                     # полная установка без вопросов
 ./install.sh --no-packages             # только конфиги
-./install.sh --update                  # после git pull
+./install.sh --update                  # git pull + конфиги, без пакетов
 ./install.sh --with-rgb --yes          # с подсветкой OpenRGB
 ./install.sh --with-shutdown --yes     # плавное выключение + тихий boot
 ./install.sh --with-plymouth --yes     # ещё и чёрный экран загрузки
