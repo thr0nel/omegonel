@@ -99,9 +99,8 @@ usermod -aG seat,input "$USER_NAME" 2>/dev/null || true
 if ! command -v wvkbd-mobintl >/dev/null 2>&1; then
     cat >&2 <<'EOF'
 mobile-setup: wvkbd-mobintl не найден — Volume Up не покажет клавиатуру.
-  Соберите wvkbd из AUR:
-    git clone https://aur.archlinux.org/wvkbd.git
-    cd wvkbd && makepkg -si
+  Соберите wvkbd с клавишей Win:
+    omegonel wvkbd-build
 EOF
 fi
 

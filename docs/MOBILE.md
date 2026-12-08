@@ -57,3 +57,21 @@ Arch Linux ARM + Hyprland 0.57). Мобильная ветка включает�
   пересобрать: `omegonel monitors`.
 - Батарея: Waybar ищет любой `/sys/class/power_supply/*` с `capacity`
   и нормализует 0..100 / 1000 / 10000 / 100000.
+
+## Экранная клавиатура (wvkbd + Win)
+
+`wvkbd` из AUR не имеет Super в основном landscape-слое (только в special).
+Соберите пропатченную версию (клавиша `Win` = sticky Super):
+
+```bash
+omegonel wvkbd-build
+```
+
+Открыть/закрыть клавиатуру: **Volume Up**. `Win` + клавиша = `Super` + клавиша
+(например `Win`+`R` → rofi, `Win`+`Q` → терминал).
+
+Скрипт: `scripts/build-wvkbd-mobile.sh` (пинованная v0.21, патч layout,
+`make`, установка в `/usr/bin/wvkbd-mobintl`).
+
+> Установка бинарника требует `sudo`: запускайте из терминала телефона или
+> через `ssh -t`, чтобы sudo смог спросить пароль.
