@@ -23,8 +23,11 @@ from __future__ import annotations
 
 import argparse
 import configparser
+import ctypes
+import ctypes.util
 import curses
 import fcntl
+import hashlib
 import json
 import locale
 import os
@@ -32,6 +35,7 @@ import re
 import shlex
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -52,6 +56,7 @@ WATCH_LOCK = STATE_DIR / "watcher.lock"
 WATCH_PID = STATE_DIR / "watcher.pid"
 START_LOCK = STATE_DIR / "start.lock"
 LOG_FILE = STATE_DIR / "hypr-session.log"
+WINDOW_STATE_DIR = STATE_DIR / "window-state"
 EXTRA_BACKGROUND_FILE = CONFIG_DIR / "extra-background.txt"
 UNCHECKED_FILE = CONFIG_DIR / "unchecked.txt"
 
@@ -69,6 +74,20 @@ DEFAULT_UI = "auto"
 TUI_WINDOW_CLASS = "hypr-session"
 TUI_WINDOW_TITLE = "Восстановление сессии"
 TUI_TERMINALS = ("kitty", "foot", "alacritty", "wezterm", "ghostty", "xterm")
+
+# Приложения, для которых сохраняем не только окно, но и внутреннее состояние.
+FIREFOX_CLASSES = {"firefox", "firefox-esr", "librewolf", "floorp", "waterfox"}
+KITTY_CLASSES = {"kitty"}
+DISCORD_CLASSES = {
+    "vesktop",
+    "discord",
+    "discordcanary",
+    "discordptb",
+    "webcord",
+    "armcord",
+}
+TELEGRAM_CLASSES = {"org.telegram.desktop", "telegram", "telegramdesktop"}
+CHAT_RESTORE_WAIT = 18.0
 
 # Классы окон, которые не надо сохранять.
 EXCLUDED_WINDOW_CLASSES = {
@@ -226,6 +245,51 @@ def shorten(text: str, limit: int = 140) -> str:
     if len(text) <= limit:
         return text
     return text[: limit - 1] + "…"
+
+
+_BIDI_CHARS = dict.fromkeys(
+    map(ord, "\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+)
+
+
+def clean_window_title(title: Any) -> str:
+    """Убирает bidi-маркеры и счётчики непрочитанного из заголовка."""
+    text = str(title or "").translate(_BIDI_CHARS)
+    text = " ".join(text.replace("\t", " ").split())
+    text = re.sub(r"\s+[–-]\s+\(\d[\d\s.,]*\)\s*$", "", text)
+    text = re.sub(r"^\s*\(\d[\d\s.,]*\)\s*", "", text)
+    return text.strip()
+
+
+def parse_discord_title(title: Any) -> tuple[str, str]:
+    """Возвращает (канал, сервер) из заголовка Discord/Vesktop."""
+    text = clean_window_title(title)
+    parts = [part.strip() for part in text.split("|") if part.strip()]
+    if parts and parts[0].lower() in {"discord", "vesktop"}:
+        parts = parts[1:]
+    channel = parts[0].lstrip("#").strip() if parts else ""
+    server = parts[1] if len(parts) > 1 else ""
+    return channel, server
+
+
+def is_restorable_url(url: Any) -> bool:
+    value = str(url or "").strip()
+    if not value:
+        return False
+    lowered = value.lower()
+    if lowered.startswith(
+        (
+            "about:",
+            "moz-extension:",
+            "chrome:",
+            "resource:",
+            "jar:",
+            "data:",
+            "javascript:",
+        )
+    ):
+        return False
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -450,6 +514,24 @@ def read_proc(pid: int) -> dict[str, Any] | None:
         except OSError:
             cgroup = ""
 
+        try:
+            cwd = os.readlink(base / "cwd")
+        except OSError:
+            cwd = ""
+
+        pgrp = 0
+        tty_nr = 0
+        tpgid = 0
+        try:
+            stat = (base / "stat").read_text(errors="replace")
+            fields = stat.rsplit(")", 1)[1].split()
+            # fields: state, ppid, pgrp, session, tty_nr, tpgid, ...
+            pgrp = int(fields[2])
+            tty_nr = int(fields[4])
+            tpgid = int(fields[5])
+        except (OSError, ValueError, IndexError):
+            pass
+
         return {
             "pid": pid,
             "ppid": ppid,
@@ -457,7 +539,11 @@ def read_proc(pid: int) -> dict[str, Any] | None:
             "name": name,
             "argv": argv,
             "exe": exe,
+            "cwd": cwd,
             "cgroup": cgroup,
+            "pgrp": pgrp,
+            "tty_nr": tty_nr,
+            "tpgid": tpgid,
         }
     except (OSError, ProcessLookupError):
         return None
@@ -476,6 +562,319 @@ def list_user_procs() -> dict[int, dict[str, Any]]:
         if proc is not None:
             procs[proc["pid"]] = proc
     return procs
+
+
+# ---------------------------------------------------------------------------
+# Состояние приложений: Firefox, kitty, Discord, Telegram
+# ---------------------------------------------------------------------------
+
+_FIREFOX_GROUPS_CACHE: tuple[tuple[str, int, int], list[dict[str, Any]]] | None = None
+
+
+def _firefox_profile_dirs() -> list[Path]:
+    roots = [
+        XDG_CONFIG_HOME / "mozilla/firefox",
+        HOME / ".mozilla/firefox",
+    ]
+    profiles: list[Path] = []
+    seen: set[str] = set()
+    for root in roots:
+        ini = root / "profiles.ini"
+        if not ini.is_file():
+            continue
+        parser = configparser.ConfigParser()
+        try:
+            parser.read(ini, encoding="utf-8")
+        except (OSError, configparser.Error):
+            continue
+        for section in parser.sections():
+            if not section.startswith("Profile"):
+                continue
+            raw_path = parser[section].get("Path", "").strip()
+            if not raw_path:
+                continue
+            path = Path(raw_path)
+            if parser[section].get("IsRelative", "1").strip() != "0":
+                path = root / path
+            key = str(path)
+            if key in seen or not path.is_dir():
+                continue
+            seen.add(key)
+            profiles.append(path)
+    return profiles
+
+
+def _firefox_session_files() -> list[Path]:
+    files: list[Path] = []
+    for profile in _firefox_profile_dirs():
+        candidates = [
+            profile / "sessionstore.jsonlz4",
+            profile / "sessionstore-backups" / "recovery.jsonlz4",
+            profile / "sessionstore-backups" / "previous.jsonlz4",
+        ]
+        files.extend(path for path in candidates if path.is_file())
+    return files
+
+
+def _decode_mozlz4(path: Path) -> bytes | None:
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    if len(raw) <= 12 or not raw.startswith(b"mozLz40\0"):
+        return None
+    try:
+        size = struct.unpack("<I", raw[8:12])[0]
+    except struct.error:
+        return None
+    if size <= 0 or size > 128 * 1024 * 1024:
+        return None
+    library = ctypes.util.find_library("lz4")
+    if not library:
+        log("firefox: liblz4 not found, tabs are not captured")
+        return None
+    try:
+        lib = ctypes.CDLL(library)
+        decompress = lib.LZ4_decompress_safe
+        decompress.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.c_int,
+            ctypes.c_int,
+        ]
+        decompress.restype = ctypes.c_int
+        source = ctypes.create_string_buffer(raw[12:])
+        target = ctypes.create_string_buffer(size)
+        written = decompress(source, target, len(raw) - 12, size)
+    except (OSError, AttributeError, ValueError) as exc:
+        log(f"firefox: lz4 failed: {exc}")
+        return None
+    if written != size:
+        log(f"firefox: lz4 decompressed {written} of {size} bytes")
+        return None
+    return target.raw[:written]
+
+
+def _load_firefox_groups() -> list[dict[str, Any]]:
+    """Окна Firefox из sessionstore: выбранная вкладка и список URL."""
+    global _FIREFOX_GROUPS_CACHE
+    files = _firefox_session_files()
+    if not files:
+        return []
+    try:
+        session_file = max(files, key=lambda path: path.stat().st_mtime_ns)
+        stat = session_file.stat()
+    except OSError:
+        return []
+    key = (str(session_file), stat.st_mtime_ns, stat.st_size)
+    if _FIREFOX_GROUPS_CACHE is not None and _FIREFOX_GROUPS_CACHE[0] == key:
+        return _FIREFOX_GROUPS_CACHE[1]
+
+    raw = _decode_mozlz4(session_file)
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw.decode("utf-8", "replace"))
+    except ValueError as exc:
+        log(f"firefox: bad sessionstore: {exc}")
+        return []
+    if not isinstance(data, dict):
+        return []
+
+    groups: list[dict[str, Any]] = []
+    for window in data.get("windows") or []:
+        if not isinstance(window, dict):
+            continue
+        all_tabs: list[dict[str, Any]] = []
+        for tab in window.get("tabs") or []:
+            if not isinstance(tab, dict):
+                continue
+            entries = tab.get("entries") or []
+            if not isinstance(entries, list) or not entries:
+                continue
+            try:
+                index = int(tab.get("index") or 0)
+            except (TypeError, ValueError):
+                index = 0
+            entry = None
+            if 1 <= index <= len(entries):
+                entry = entries[index - 1]
+            if not isinstance(entry, dict):
+                entry = entries[-1]
+            if not isinstance(entry, dict):
+                continue
+            all_tabs.append(
+                {
+                    "url": str(entry.get("url") or ""),
+                    "title": clean_window_title(entry.get("title") or ""),
+                }
+            )
+        if not all_tabs:
+            continue
+        try:
+            selected = int(window.get("selected") or 1)
+        except (TypeError, ValueError):
+            selected = 1
+        selected_title = ""
+        if 1 <= selected <= len(all_tabs):
+            selected_title = all_tabs[selected - 1]["title"]
+
+        tabs: list[dict[str, str]] = []
+        seen_urls: set[str] = set()
+        for tab in all_tabs:
+            url = tab["url"]
+            if not is_restorable_url(url) or url in seen_urls:
+                continue
+            seen_urls.add(url)
+            tabs.append({"url": url, "title": tab["title"]})
+        if tabs:
+            groups.append({"selected_title": selected_title, "tabs": tabs})
+
+    _FIREFOX_GROUPS_CACHE = (key, groups)
+    return groups
+
+
+def _match_firefox_group(
+    title: str,
+    groups: list[dict[str, Any]],
+    used: set[int],
+) -> int | None:
+    current = clean_window_title(title).casefold()
+    for index, group in enumerate(groups):
+        if index in used:
+            continue
+        selected = clean_window_title(group.get("selected_title") or "").casefold()
+        if selected and selected == current:
+            return index
+    for index, group in enumerate(groups):
+        if index in used:
+            continue
+        selected = clean_window_title(group.get("selected_title") or "").casefold()
+        if selected and (selected in current or current in selected):
+            return index
+    for index in range(len(groups)):
+        if index not in used:
+            return index
+    return None
+
+
+def _proc_environ_value(pid: int, key: str) -> str:
+    try:
+        raw = (Path("/proc") / str(pid) / "environ").read_bytes()
+    except OSError:
+        return ""
+    prefix = key.encode() + b"="
+    for item in raw.split(b"\0"):
+        if item.startswith(prefix):
+            return item[len(prefix) :].decode("utf-8", "replace")
+    return ""
+
+
+def _kitty_session_for_pid(pid: int) -> str:
+    address = _proc_environ_value(pid, "KITTY_LISTEN_ON")
+    if not address:
+        return ""
+    exe = shutil.which("kitty")
+    if not exe:
+        return ""
+    try:
+        result = subprocess.run(
+            [exe, "@", "--to", address, "ls", "--output-format=session"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        log(f"kitty: session capture failed for pid {pid}: {exc}")
+        return ""
+    if result.returncode != 0 or not result.stdout.strip():
+        log(f"kitty: session capture returned {result.returncode} for pid {pid}")
+        return ""
+    return result.stdout
+
+
+def _kitty_foreground(
+    pid: int, procs: dict[int, dict[str, Any]]
+) -> dict[str, Any] | None:
+    descendants = [
+        proc
+        for proc in procs.values()
+        if proc["pid"] != pid and is_descendant(proc["pid"], {pid}, procs)
+    ]
+    candidates = [
+        proc
+        for proc in descendants
+        if proc.get("tty_nr") and proc.get("pgrp") and proc.get("pgrp") == proc.get("tpgid")
+    ]
+    if not candidates:
+        return None
+    leader = next((proc for proc in candidates if proc["pid"] == proc["pgrp"]), None)
+    chosen = leader or max(candidates, key=lambda proc: proc["pid"])
+    argv = [arg for arg in (chosen.get("argv") or []) if arg]
+    if not argv:
+        return None
+    return {
+        "cmd": argv,
+        "cwd": chosen.get("cwd") or "",
+        "name": chosen.get("name") or "",
+    }
+
+
+def _kitty_tab_count(session: str) -> int:
+    return len(re.findall(r"^\s*new_tab\b", session, re.MULTILINE))
+
+
+def _window_state_for(
+    class_name: str,
+    title: str,
+    pid: int,
+    procs: dict[int, dict[str, Any]],
+    firefox_groups: list[dict[str, Any]],
+    used_firefox: set[int],
+    kitty_cache: dict[int, dict[str, Any]],
+) -> dict[str, Any]:
+    """Дополнительное состояние окна, которое нужно вернуть вместе с ним."""
+    state: dict[str, Any] = {}
+    lowered = class_name.lower()
+
+    if lowered in FIREFOX_CLASSES and firefox_groups:
+        index = _match_firefox_group(title, firefox_groups, used_firefox)
+        if index is not None:
+            used_firefox.add(index)
+            state["tabs"] = firefox_groups[index]["tabs"]
+            state["firefox_selected_title"] = firefox_groups[index]["selected_title"]
+
+    if lowered in KITTY_CLASSES and pid > 0:
+        if pid not in kitty_cache:
+            session = _kitty_session_for_pid(pid)
+            kitty_cache[pid] = {
+                "session": session,
+                "foreground": _kitty_foreground(pid, procs) if not session else None,
+            }
+        cached = kitty_cache[pid]
+        if cached.get("session"):
+            state["kitty_session"] = cached["session"]
+            state["kitty_tabs"] = _kitty_tab_count(cached["session"])
+        elif cached.get("foreground"):
+            foreground = cached["foreground"]
+            state["kitty_cmd"] = list(foreground.get("cmd") or [])
+            state["kitty_cwd"] = str(foreground.get("cwd") or "")
+
+    if lowered in DISCORD_CLASSES:
+        channel, server = parse_discord_title(title)
+        if channel and channel.casefold() not in {"discord", "vesktop"}:
+            state["chat_app"] = "discord"
+            state["chat_channel"] = channel
+            if server:
+                state["chat_server"] = server
+
+    if lowered in TELEGRAM_CLASSES:
+        chat = clean_window_title(title)
+        if chat and chat.casefold() != "telegram":
+            state["chat_app"] = "telegram"
+            state["chat_title"] = chat
+
+    return state
 
 
 def is_descendant(pid: int, roots: set[int], procs: dict[int, dict[str, Any]]) -> bool:
@@ -824,10 +1223,22 @@ def _is_steam_client_window(window: dict[str, Any]) -> bool:
     return bool(_window_classes(window) & {"steam"})
 
 
-def collect_windows() -> list[dict[str, Any]]:
+def collect_windows(
+    procs: dict[int, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    procs = procs if procs is not None else list_user_procs()
     clients = get_clients()
     monitors = get_monitors()
     autostart_names = _hypr_autostart_basenames()
+    has_firefox = any(
+        isinstance(client, dict)
+        and str(client.get("class") or client.get("initialClass") or "").lower()
+        in FIREFOX_CLASSES
+        for client in clients
+    )
+    firefox_groups = _load_firefox_groups() if has_firefox else []
+    used_firefox: set[int] = set()
+    kitty_cache: dict[int, dict[str, Any]] = {}
     windows: list[dict[str, Any]] = []
 
     for client in clients:
@@ -869,6 +1280,16 @@ def collect_windows() -> list[dict[str, Any]]:
 
         at = client.get("at") or [0, 0]
         size = client.get("size") or [0, 0]
+        pid_value = pid if isinstance(pid, int) else 0
+        state = _window_state_for(
+            class_name,
+            title,
+            pid_value,
+            procs,
+            firefox_groups,
+            used_firefox,
+            kitty_cache,
+        )
 
         windows.append(
             {
@@ -885,15 +1306,17 @@ def collect_windows() -> list[dict[str, Any]]:
                 "pinned": bool(client.get("pinned")),
                 "at": [int(at[0]), int(at[1])] if len(at) >= 2 else [0, 0],
                 "size": [int(size[0]), int(size[1])] if len(size) >= 2 else [0, 0],
-                "pid": pid if isinstance(pid, int) else 0,
+                "pid": pid_value,
                 "exe": exe,
                 "argv": argv,
                 "launch": launch,
                 "launch_key": shlex.join(launch) if launch else "",
                 "desktop_id": entry["id"] if entry else "",
+                "desktop_exec": list(entry["exec_argv"]) if entry and entry.get("exec_argv") else [],
                 "app_name": entry["name"] if entry else (class_name or basename(exe)),
                 "autostart": _is_autostart(proc, autostart_names, window=True) if proc else False,
                 "xwayland": bool(client.get("xwayland")),
+                **state,
             }
         )
 
@@ -1012,8 +1435,8 @@ def collect_background(
 
 
 def collect_snapshot() -> dict[str, Any]:
-    windows = collect_windows()
     procs = list_user_procs()
+    windows = collect_windows(procs)
     background = collect_background(windows, procs)
 
     # Если приложение уже есть как окно, не дублируем его в фоновых.
@@ -1176,8 +1599,278 @@ def _selected_background(snapshot: dict[str, Any], selected: set[int]) -> list[d
     ]
 
 
+SHELL_COMMANDS = {"zsh", "bash", "fish", "sh", "nu", "elvish", "xonsh", "dash"}
+
+
+def _without_url_placeholders(argv: list[str]) -> list[str]:
+    return [
+        arg
+        for arg in argv
+        if not re.fullmatch(r"%[a-zA-Z]", str(arg).strip())
+    ]
+
+
+def _write_window_state_file(name: str, text: str) -> Path:
+    WINDOW_STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        os.chmod(WINDOW_STATE_DIR, 0o700)
+    except OSError:
+        pass
+    cutoff = time.time() - 14 * 86400
+    for old in WINDOW_STATE_DIR.glob("*.session"):
+        try:
+            if old.stat().st_mtime < cutoff:
+                old.unlink()
+        except OSError:
+            pass
+    path = WINDOW_STATE_DIR / name
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{name}.", dir=str(WINDOW_STATE_DIR))
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return path
+
+
+def _firefox_launch_with_tabs(window: dict[str, Any]) -> list[str] | None:
+    tabs = window.get("tabs")
+    if not isinstance(tabs, list):
+        return None
+    urls = [
+        str(tab.get("url"))
+        for tab in tabs
+        if isinstance(tab, dict) and is_restorable_url(tab.get("url"))
+    ]
+    if not urls:
+        return None
+    base = _without_url_placeholders(list(window.get("launch") or []))
+    if not base:
+        base = _without_url_placeholders(list(window.get("desktop_exec") or []))
+    if not base:
+        base = [shutil.which("firefox") or "firefox"]
+    command = list(base)
+    command.extend(["--new-window", urls[0]])
+    for url in urls[1:]:
+        command.extend(["--new-tab", url])
+    return command
+
+
+def _kitty_executable(window: dict[str, Any]) -> str:
+    launch = list(window.get("launch") or [])
+    if launch and basename(launch[0]).lower() == "kitty":
+        return str(launch[0])
+    desktop = list(window.get("desktop_exec") or [])
+    if desktop and basename(desktop[0]).lower() == "kitty":
+        return str(desktop[0])
+    return shutil.which("kitty") or "kitty"
+
+
+def _kitty_launch_from_session(window: dict[str, Any]) -> tuple[list[str], str] | None:
+    session = window.get("kitty_session")
+    if not isinstance(session, str) or not session.strip():
+        return None
+    digest = hashlib.sha1(session.encode("utf-8")).hexdigest()[:16]
+    path = _write_window_state_file(f"kitty-{digest}.session", session)
+    return [_kitty_executable(window), "--session", str(path)], f"kitty:{digest}"
+
+
+def _kitty_launch_from_foreground(window: dict[str, Any]) -> list[str] | None:
+    command = [str(part) for part in (window.get("kitty_cmd") or []) if part]
+    if not command:
+        return None
+    cwd = str(window.get("kitty_cwd") or "")
+    exe = _kitty_executable(window)
+    base = [exe]
+    if cwd and Path(cwd).is_dir():
+        base.extend(["--directory", cwd])
+    if basename(command[0]).lower() in SHELL_COMMANDS:
+        return base
+    base.extend(command)
+    return base
+
+
+def _launch_with_state(
+    window: dict[str, Any],
+) -> tuple[list[str], str | None]:
+    """Команда запуска с учётом вкладок/сессии/чата и ключ дедупликации."""
+    classes = _window_classes(window)
+    if classes & FIREFOX_CLASSES:
+        command = _firefox_launch_with_tabs(window)
+        if command:
+            return command, None
+    if classes & KITTY_CLASSES:
+        session = _kitty_launch_from_session(window)
+        if session:
+            return session
+        command = _kitty_launch_from_foreground(window)
+        if command:
+            return command, None
+    return list(window.get("launch") or []), None
+
+
+def _desktop_has_game() -> bool:
+    """Игра/полноэкранное окно где угодно: не трогаем фокус и чаты."""
+    for client in get_clients():
+        if not isinstance(client, dict):
+            continue
+        if int(client.get("fullscreen") or 0) != 0:
+            return True
+        classes = {
+            str(client.get("class") or "").lower(),
+            str(client.get("initialClass") or "").lower(),
+        }
+        if any(
+            cls.startswith("steam_app_") or cls in {"gamescope", "deadlock"}
+            for cls in classes
+            if cls
+        ):
+            return True
+    return False
+
+
+def _focus_window(address: str) -> bool:
+    code = (
+        "local t=nil; "
+        "for _,w in ipairs(hl.get_windows()) do "
+        f"if w.address == {lua_quote(address)} then t=w break end "
+        "end; "
+        "if t then hl.dispatch(hl.dsp.focus({window=t})) end"
+    )
+    return hypr_eval_ok(code)
+
+
+def _wait_for_client(
+    class_name: str, timeout: float = CHAT_RESTORE_WAIT
+) -> dict[str, Any] | None:
+    wanted = class_name.lower()
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for client in get_clients():
+            if not isinstance(client, dict) or not client.get("mapped", True):
+                continue
+            classes = {
+                str(client.get(key) or "").lower()
+                for key in ("class", "initialClass")
+                if client.get(key)
+            }
+            if wanted in classes:
+                return client
+        time.sleep(0.4)
+    return None
+
+
+def _wtype(args: list[str]) -> bool:
+    exe = shutil.which("wtype")
+    if not exe:
+        log("chat restore: wtype not found")
+        return False
+    try:
+        result = subprocess.run(
+            [exe, *args],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        log(f"chat restore: wtype failed: {exc}")
+        return False
+    if result.returncode != 0:
+        log(f"chat restore: wtype returned {result.returncode}: {result.stderr.strip()}")
+        return False
+    return True
+
+
+def _send_shortcut(combo: str) -> bool:
+    parts = [part.strip() for part in combo.split("+") if part.strip()]
+    if not parts:
+        return False
+    key = parts[-1]
+    modifiers = parts[:-1]
+    args: list[str] = []
+    for modifier in modifiers:
+        args.extend(["-M", modifier])
+    args.extend(["-k", key])
+    for modifier in reversed(modifiers):
+        args.extend(["-m", modifier])
+    return _wtype(args)
+
+
+def _type_text(text: str) -> bool:
+    if not text:
+        return False
+    return _wtype(["-s", "80", "--", text])
+
+
+def _apply_chat_state(snapshot: dict[str, Any], selected: set[int]) -> None:
+    targets = [
+        window
+        for window in _selected_windows(snapshot, selected)
+        if window.get("chat_app") in {"telegram", "discord"}
+    ]
+    if not targets:
+        return
+    if not shutil.which("wtype"):
+        log("chat restore: wtype not installed, skipping")
+        return
+    if _desktop_has_game():
+        log("chat restore: a game/fullscreen window is open, skipping focus")
+        return
+
+    previous = get_active_window()
+    previous_address = str(previous.get("address") or "") if previous else ""
+
+    for window in targets:
+        class_name = str(window.get("class") or "")
+        client = _wait_for_client(class_name)
+        if not client:
+            log(f"chat restore: window {class_name} did not appear")
+            continue
+        address = str(client.get("address") or "")
+        if not address or not _focus_window(address):
+            log(f"chat restore: cannot focus {class_name}")
+            continue
+        time.sleep(0.5)
+
+        if window.get("chat_app") == "telegram" and window.get("chat_title"):
+            _send_shortcut("Tab")
+            time.sleep(0.25)
+            if _type_text(str(window["chat_title"])):
+                time.sleep(0.6)
+                _send_shortcut("Return")
+        elif window.get("chat_app") == "discord" and window.get("chat_channel"):
+            query = str(window["chat_channel"])
+            server = str(window.get("chat_server") or "")
+            if server and server.casefold() != query.casefold():
+                query = f"{query} {server}"
+            _send_shortcut("ctrl+k")
+            time.sleep(0.4)
+            if _type_text(query):
+                time.sleep(0.6)
+                _send_shortcut("Return")
+        time.sleep(0.3)
+
+    if previous_address and not _desktop_has_game():
+        _focus_window(previous_address)
+
+
 def restore_snapshot(
-    snapshot: dict[str, Any], selected: set[int], dry_run: bool = False
+    snapshot: dict[str, Any],
+    selected: set[int],
+    dry_run: bool = False,
+    restore_state: bool = True,
+    apply_chat: bool = True,
 ) -> dict[str, int]:
     windows = _selected_windows(snapshot, selected)
     backgrounds = _selected_background(snapshot, selected)
@@ -1192,10 +1885,12 @@ def restore_snapshot(
     stats = {"windows_started": 0, "windows_skipped": 0, "background_started": 0, "background_skipped": 0}
     if dry_run:
         for window in windows:
+            extras = _window_extras(window)
+            suffix = f"  [{', '.join(extras)}]" if extras else ""
             print(
                 "WINDOW  "
                 f"ws={window.get('workspace')}  {window.get('app_name')}  |  {window.get('title')}  "
-                f"|  {shlex.join(window.get('launch') or [])}"
+                f"|  {shlex.join(window.get('launch') or [])}{suffix}"
             )
         for background in backgrounds:
             print(
@@ -1233,6 +1928,7 @@ def restore_snapshot(
         }:
             available[cls] = available.get(cls, 0) + 1
 
+    seen_launches: set[str] = set()
     for window in launch_order:
         classes = _window_classes(window)
         already = any(available.get(cls, 0) > 0 for cls in classes)
@@ -1245,7 +1941,16 @@ def restore_snapshot(
             log(f"restore: already open: {window.get('class')} — {window.get('title')}")
             continue
 
-        launch = window.get("launch") or []
+        if restore_state:
+            launch, dedupe = _launch_with_state(window)
+        else:
+            launch, dedupe = list(window.get("launch") or []), None
+        if dedupe:
+            if dedupe in seen_launches:
+                stats["windows_skipped"] += 1
+                log(f"restore: duplicate state launch skipped: {dedupe}")
+                continue
+            seen_launches.add(dedupe)
         if not launch:
             stats["windows_skipped"] += 1
             continue
@@ -1274,6 +1979,11 @@ def restore_snapshot(
     if stats["windows_started"]:
         time.sleep(2.2)
     place_windows(snapshot, selected)
+    if apply_chat and restore_state:
+        try:
+            _apply_chat_state(snapshot, selected)
+        except Exception as exc:
+            log(f"chat restore failed: {exc}")
     return stats
 
 
@@ -1387,6 +2097,28 @@ def _is_unchecked(names: list[str], patterns: list[str]) -> bool:
     return any(pattern in name for pattern in patterns for name in lookup)
 
 
+def _window_extras(window: dict[str, Any]) -> list[str]:
+    extras: list[str] = []
+    tabs = window.get("tabs")
+    if isinstance(tabs, list) and tabs:
+        extras.append(plural_ru(len(tabs), "вкладка", "вкладки", "вкладок"))
+    if window.get("kitty_session"):
+        count = int(window.get("kitty_tabs") or 0)
+        if count:
+            extras.append(f"kitty: {plural_ru(count, 'вкладка', 'вкладки', 'вкладок')}")
+        else:
+            extras.append("kitty: сессия")
+    elif window.get("kitty_cmd"):
+        command = list(window.get("kitty_cmd") or [])
+        if command:
+            extras.append(f"kitty: {basename(command[0])}")
+    if window.get("chat_app") == "discord" and window.get("chat_channel"):
+        extras.append(f"#{window['chat_channel']}")
+    if window.get("chat_app") == "telegram" and window.get("chat_title"):
+        extras.append(f"чат: {window['chat_title']}")
+    return extras
+
+
 def _dialog_rows(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     patterns = _unchecked_patterns()
     rows: list[dict[str, Any]] = []
@@ -1395,13 +2127,18 @@ def _dialog_rows(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         class_name = str(window.get("class") or "")
         app = str(window.get("app_name") or class_name or "Приложение")
+        title = clean_window_title(window.get("title") or "")
+        extras = _window_extras(window)
+        detail = title
+        if extras:
+            detail = "  ·  ".join(extras) + ("  ·  " + title if title else "")
         rows.append(
             {
                 "kind": "window",
                 "index": index,
                 "app": app,
                 "class": class_name,
-                "detail": str(window.get("title") or ""),
+                "detail": detail,
                 "workspace": str(window.get("workspace") or ""),
                 "launch": list(window.get("launch") or []),
                 "floating": bool(window.get("floating")),
@@ -2788,7 +3525,12 @@ def cmd_start(args: argparse.Namespace) -> int:
             log("start: user chose not to restore")
             return 0
 
-        stats = restore_snapshot(snapshot, set(selected))
+        stats = restore_snapshot(
+            snapshot,
+            set(selected),
+            restore_state=not getattr(args, "no_state", False),
+            apply_chat=not getattr(args, "no_chat", False),
+        )
         log(f"start: restore finished {stats}")
         parts = []
         if stats["windows_started"]:
@@ -2829,7 +3571,13 @@ def cmd_restore(args: argparse.Namespace) -> int:
         print("Ничего не выбрано.")
         return 0
 
-    stats = restore_snapshot(snapshot, selected, dry_run=args.dry_run)
+    stats = restore_snapshot(
+        snapshot,
+        selected,
+        dry_run=args.dry_run,
+        restore_state=not getattr(args, "no_state", False),
+        apply_chat=not getattr(args, "no_chat", False),
+    )
     if args.dry_run:
         return 0
     color = stdout_supports_color()
@@ -3080,6 +3828,16 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="интерфейс вопроса: auto (TUI → zenity → rofi), tui, zenity, rofi",
     )
+    p_start.add_argument(
+        "--no-state",
+        action="store_true",
+        help="не восстанавливать вкладки Firefox, сессии kitty и чаты",
+    )
+    p_start.add_argument(
+        "--no-chat",
+        action="store_true",
+        help="не переключать чат в Telegram/Discord",
+    )
     p_start.set_defaults(func=cmd_start)
 
     p_restore = sub.add_parser("restore", help="восстановить снимок")
@@ -3091,6 +3849,16 @@ def build_parser() -> argparse.ArgumentParser:
         choices=UI_MODES,
         default=None,
         help="интерфейс выбора: auto (TUI → zenity → rofi), tui, zenity, rofi",
+    )
+    p_restore.add_argument(
+        "--no-state",
+        action="store_true",
+        help="не восстанавливать вкладки Firefox, сессии kitty и чаты",
+    )
+    p_restore.add_argument(
+        "--no-chat",
+        action="store_true",
+        help="не переключать чат в Telegram/Discord",
     )
     p_restore.set_defaults(func=cmd_restore)
 

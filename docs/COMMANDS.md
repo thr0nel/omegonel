@@ -93,7 +93,7 @@ omegonel path | edit       # репозиторий
 
 | Команда | Что делает |
 |---|---|
-| `hypr-session start\|watch\|save\|list\|restore\|status\|prompt` | снимок окон и фоновых процессов; `restore` открывает TUI (`--ui tui\|zenity\|rofi`) |
+| `hypr-session start\|watch\|save\|list\|restore\|status\|prompt` | снимок окон (вкладки Firefox, сессии kitty, чаты Discord/Telegram); `restore` открывает TUI (`--ui tui\|zenity\|rofi`, `--no-state`, `--no-chat`) |
 | `steam-games` | запуск Steam/игр в отдельном `games.slice` |
 | `steam-games-apply` | обёртка ярлыков Steam (SLSsteam) |
 

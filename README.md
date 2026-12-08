@@ -417,6 +417,10 @@ qs ipc -c desktop call lyrics refresh
 открывает **TUI** со списком «что вернуть» и расставляет окна по рабочим
 столам. Если терминал недоступен, автоматически используется zenity или rofi.
 
+Дополнительно сохраняется внутреннее состояние: **вкладки Firefox**,
+**вкладки/окна/команды kitty**, **канал Discord/Vesktop** и **чат Telegram**
+(best-effort, без отправки сообщений).
+
 ```bash
 hypr-session status     # состояние watcher и снимка
 hypr-session save       # сохранить сейчас
@@ -426,7 +430,8 @@ hypr-session restore    # открыть TUI и восстановить вру�
 
 В TUI: `↑/↓` или `j/k` — двигаться, `Space` — галочка, `A`/`N` — отметить
 всё/ничего, `/` — поиск, `Enter` — восстановить, `Esc`/`Q` — отмена.
-Интерфейс можно выбрать флагом `--ui tui|zenity|rofi|auto`.
+Интерфейс можно выбрать флагом `--ui tui|zenity|rofi|auto`, а внутреннее
+состояние отключить через `--no-state` или только чаты — через `--no-chat`.
 
 Снимок: `~/.local/state/hypr-session-restore/snapshot.json`.
 Настройки: `~/.config/hypr-session-restore/`.

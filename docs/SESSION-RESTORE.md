@@ -113,6 +113,68 @@ HYPR_SESSION_TERMINAL=foot hypr-session start   # чем открывать TUI 
 `HYPR_SESSION_TERMINAL` понимает команду с аргументами, например
 `"kitty --single-instance=no"`.
 
+## Что восстанавливается внутри приложений
+
+Кроме окна, `hypr-session` пытается вернуть внутреннее состояние:
+
+### Firefox — вкладки
+
+Скрипт читает `sessionstore.jsonlz4` / `sessionstore-backups/recovery.jsonlz4`
+из профиля Firefox (`~/.config/mozilla/firefox` или `~/.mozilla/firefox`) и
+достаёт список вкладок каждого окна. При восстановлении Firefox запускается
+как:
+
+```text
+firefox --new-window <первый URL> --new-tab <второй URL> ...
+```
+
+Внутренние страницы (`about:`, `moz-extension:`, `chrome:`) пропускаются.
+Если вкладки прочитать не удалось, окно открывается как раньше — обычным
+`firefox`.
+
+### kitty — вкладки, окна и программы
+
+Если в `kitty.conf` включён remote control:
+
+```conf
+allow_remote_control socket-only
+listen_on unix:@kitty
+```
+
+то снимок берётся через `kitty @ ls --output-format=session`: сохраняются
+вкладки, окна, layout, рабочие каталоги и команды. При восстановлении
+запускается `kitty --session <файл>`.
+
+Если remote control ещё не включён (например, kitty был запущен до
+переустановки конфига), используется запасной вариант: по `/proc` находится
+foreground-процесс терминала и его `cwd`, после чего запускается
+`kitty --directory <cwd> -- <команда>`. Для обычной оболочки просто
+открывается shell в прежнем каталоге. Чтобы включить полноценные вкладки,
+достаточно один раз перезапустить kitty.
+
+### Discord / Vesktop — канал
+
+Из заголовка окна берутся канал и сервер. После запуска окно получает фокус,
+открывается quick switcher (`Ctrl+K`), вводится `канал сервер` и нажимается
+`Enter`. Сообщения не отправляются.
+
+### Telegram — чат
+
+Из заголовка окна берётся название чата (счётчики непрочитанного
+отбрасываются). После запуска отправляется `Tab` (фокус на поиск), вводится
+название чата и нажимается `Enter`. Сообщения не отправляются.
+
+Для Discord/Telegram нужен `wtype` (Wayland). Если его нет или открыта
+игра/полноэкранное окно, переключение чатов пропускается, чтобы не дёргать
+фокус и не мешать игре.
+
+### Флаги
+
+```bash
+hypr-session restore --no-state   # только окна, без вкладок/сессий/чатов
+hypr-session restore --no-chat    # вкладки и kitty — да, чаты — нет
+```
+
 ## Файлы
 
 | Путь | Назначение |
@@ -122,8 +184,10 @@ HYPR_SESSION_TERMINAL=foot hypr-session start   # чем открывать TUI 
 | `~/.local/state/hypr-session-restore/prompted.json` | на какой boot уже ответили |
 | `~/.local/state/hypr-session-restore/hypr-session.log` | лог |
 | `~/.local/state/hypr-session-restore/watcher.lock` | flock watcher'а |
+| `~/.local/state/hypr-session-restore/window-state/` | временные session-файлы kitty для восстановления |
 | `~/.config/hypr-session-restore/extra-background.txt` | дополнительные фоновые процессы |
 | `~/.config/hypr-session-restore/unchecked.txt` | что по умолчанию **без** галочки |
+| `~/.config/kitty/kitty.conf` | `allow_remote_control socket-only` и `listen_on` для вкладок kitty |
 
 ## Команды
 
@@ -136,6 +200,8 @@ hypr-session restore         # открыть TUI и восстановить в
 hypr-session restore --all   # восстановить всё без вопросов
 hypr-session restore --dry-run
 hypr-session restore --ui zenity   # принудительно GTK-чеклист
+hypr-session restore --no-state    # без вкладок Firefox, сессий kitty и чатов
+hypr-session restore --no-chat     # без переключения Telegram/Discord
 hypr-session start           # watcher + TUI (используется в автозапуске)
 hypr-session watch           # только watcher
 hypr-session prompt          # показать только выбор
@@ -203,6 +269,12 @@ hl.exec_cmd(os.getenv("HOME") .. "/.local/bin/hypr-session start")
 * Снимок привязан к `boot_id`: после перезагрузки он считается «прошлым».
 * TUI требует `TERM` и терминал. Если открыть его негде, включаются
   `zenity`/`rofi`; если нет и их — вопрос пропускается.
+* Firefox возвращает URL вкладок, но не позицию скролла и не историю внутри
+  вкладки.
+* Discord/Telegram переключаются по названию из заголовка окна. Если названия
+  неоднозначны, может открыться не тот канал/чат; это best-effort.
+* Полные вкладки kitty появляются после одного перезапуска kitty с новым
+  `kitty.conf` (для уже запущенного процесса remote control не включается).
 * Если вопрос не показался, проверьте `hypr-session.log`, переменные
   `HYPR_SESSION_UI`/`HYPR_SESSION_TERMINAL` и наличие `zenity` или `rofi`.
 
