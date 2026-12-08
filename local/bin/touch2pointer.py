@@ -228,6 +228,8 @@ def main():
     def click():
         ui.write(ecodes.EV_KEY, ecodes.BTN_LEFT, 1)
         ui.syn()
+        # Дать wvkbd время отрисовать нажатую клавишу (подсветка/popup).
+        time.sleep(0.09)
         ui.write(ecodes.EV_KEY, ecodes.BTN_LEFT, 0)
         ui.syn()
 
