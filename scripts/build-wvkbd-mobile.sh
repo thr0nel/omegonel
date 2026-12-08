@@ -82,8 +82,9 @@ restart_osk() {
     sleep 0.5
     if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
         nohup wvkbd-mobintl -L 220 \
-            --press ffd60a --press-sp ffd60a \
-            --text-press 000000 --text-press-sp 000000 >/dev/null 2>&1 &
+            --press 6e6e6e --press-sp ffd60a \
+            --text-press ffffff --text-press-sp 000000 \
+            --no-popup >/dev/null 2>&1 &
     fi
 }
 
