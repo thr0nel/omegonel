@@ -7,6 +7,7 @@ small daemon watches the device and focuses workspace 1/2/3 on changes.
 """
 import glob
 import os
+import select
 import subprocess
 import time
 
@@ -77,16 +78,37 @@ def main():
         last = None
     print(f"alert-slider: ready on {dev.path} ({dev.name}), last={last}",
           flush=True)
-    for ev in dev.read_loop():
-        if ev.type == ecodes.EV_ABS and ev.code == ecodes.ABS_MISC:
-            if ev.value == last:
-                continue
-            last = ev.value
-            ws = WS.get(ev.value)
-            print(f"alert-slider: value={ev.value} -> workspace {ws}",
-                  flush=True)
-            if ws:
-                focus(ws)
+
+    def apply(value):
+        nonlocal last
+        if value == last:
+            return
+        last = value
+        ws = WS.get(value)
+        print(f"alert-slider: value={value} -> workspace {ws}", flush=True)
+        if ws:
+            focus(ws)
+
+    while True:
+        try:
+            ready, _, _ = select.select([dev.fd], [], [], 0.2)
+        except Exception:
+            time.sleep(0.2)
+            ready = []
+        if ready:
+            try:
+                for ev in dev.read():
+                    if (ev.type == ecodes.EV_ABS
+                            and ev.code == ecodes.ABS_MISC):
+                        apply(ev.value)
+            except Exception:
+                pass
+        # запасной путь: некоторые gpio-keys не доставляют события второму
+        # читателю, но обновляют состояние ABS — опрашиваем его.
+        try:
+            apply(dev.absinfo(ecodes.ABS_MISC).value)
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":
