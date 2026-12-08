@@ -8,12 +8,15 @@
     "position": "top",
     "exclusive": true,
     "spacing": 10,
+    "margin-top": 6,
+    "margin-left": 26,
+    "margin-right": 26,
     "reload_style_on_change": true,
 
     "modules-left": ["custom/sysinfo", "custom/clock", "custom/lang"],
     "modules-center": ["custom/notifications", "ext/workspaces", "custom/audio_toggle"],
-    // custom/power и custom/battery сами скрываются на десктопе (class=empty).
-    "modules-right": ["custom/mpris", "custom/power", "custom/battery", "pulseaudio", "custom/control"],
+    // custom/battery сам скрывается на десктопе (class=empty).
+    "modules-right": ["custom/mpris", "custom/battery", "pulseaudio", "custom/control"],
 
     "custom/sysinfo": {
         "exec": "~/.config/waybar/scripts/sysinfo.sh",

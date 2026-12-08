@@ -64,6 +64,7 @@ omegonel — rice Thr0nel / Ωonel
   omegonel brightness <cmd>    Яркость панели ноутбука или внешнего монитора.
   omegonel kbd <cmd>           Подсветка клавиатуры (ASUS и другие).
   omegonel touchpad [on|off]   Включить/выключить тачпад.
+  omegonel touch-calibrate     Калибровка сенсора (3 касания углов).
   omegonel battery [status]    Батарея и лимит заряда (ASUS/ядро).
   omegonel power [profile]     quiet/balanced/performance (platform_profile).
   omegonel gpu-mode <cmd>      Переключение графики через supergfxctl (ASUS).
@@ -288,6 +289,11 @@ case "$cmd" in
     kbd|keyboard)
         have kbdbright || die "kbdbright не найден (переустановите: omegonel install)"
         exec kbdbright "$@"
+        ;;
+    touch-calibrate|calibrate-touch)
+        cal="$HOME/.local/bin/touch-calibrate.py"
+        [[ -x "$cal" ]] || die "touch-calibrate.py не найден (переустановите: omegonel install)"
+        exec python3 "$cal" "$@"
         ;;
     touchpad|touch)
         have touchpad-toggle || die "touchpad-toggle не найден (переустановите: omegonel install)"

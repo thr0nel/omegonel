@@ -1,0 +1,7 @@
+#!/bin/sh
+# Toggle the wvkbd on-screen keyboard (mobile profile).
+if pgrep -x wvkbd-mobintl >/dev/null 2>&1; then
+    pkill -x wvkbd-mobintl
+else
+    exec wvkbd-mobintl -L 220 --no-feedback
+fi

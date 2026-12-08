@@ -40,23 +40,39 @@ done
 default_config() {
     # На ноутбуке панель часто HiDPI: Hyprland умеет scale = "auto" по PPI.
     # На десктопе оставляем 1, чтобы не менять привычный размер интерфейса.
-    local laptop=0 scale='1'
+    local laptop=0 mobile=0 scale='1' extra=''
+    local transform="${OMEGONEL_MOBILE_TRANSFORM:-3}"
+    local cfg_scale='' cfg_transform=''
+    if [[ -r "$HOME/.config/omegonel/mobile.conf" ]]; then
+        # shellcheck disable=SC1090
+        . "$HOME/.config/omegonel/mobile.conf"
+        cfg_scale="${SCALE:-}"
+        cfg_transform="${TRANSFORM:-}"
+    fi
+    case "$(uname -m 2>/dev/null)" in aarch64|arm64) mobile=1 ;; esac
     case "$(cat /sys/class/dmi/id/chassis_type 2>/dev/null || true)" in
         8|9|10|14|30|31|32) laptop=1 ;;
     esac
     if compgen -G "/sys/class/power_supply/BAT*" >/dev/null; then
         laptop=1
     fi
-    (( laptop )) && scale='"auto"'
+    if (( mobile )); then
+        # Телефон: панель обычно 1080x2340; логический landscape после transform.
+        scale="${cfg_scale:-1.5}"
+        transform="${cfg_transform:-$transform}"
+        [[ "$transform" =~ ^[0-7]$ ]] && (( transform != 0 )) && extra=$',\n\ttransform = '"$transform"
+    elif (( laptop )); then
+        scale='"auto"'
+    fi
 
     cat <<EOF
 -- Универсальный вариант: Hyprland сам выберет preferred-режим.
--- $( (( laptop )) && echo 'Ноутбук: scale=auto подбирает масштаб по PPI.' || echo 'Десктоп: scale=1.' )
+-- $( (( mobile )) && echo 'Телефон: scale=1.5 + transform (OMEGONEL_MOBILE_TRANSFORM).' || { (( laptop )) && echo 'Ноутбук: scale=auto подбирает масштаб по PPI.' || echo 'Десктоп: scale=1.'; } )
 hl.monitor({
 	output = "",
 	mode = "preferred",
 	position = "auto",
-	scale = $scale,
+	scale = $scale$extra,
 })
 EOF
 }

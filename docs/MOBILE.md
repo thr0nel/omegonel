@@ -1,0 +1,59 @@
+# Мобильный профиль (aarch64 / телефоны)
+
+Rice умеет работать на телефоне с mainline-ядром (проверено на OnePlus 6T,
+Arch Linux ARM + Hyprland 0.57). Мобильная ветка включается автоматически
+при `uname -m` = `aarch64`/`arm64`.
+
+## Что делает установщик на телефоне
+
+* фильтрует пакеты, которых нет/они не нужны на aarch64:
+  `linux`, `linux-headers`, `whisper-cpp`, `rfkill`, `sddm`, `uwsm`,
+  `alsa-ucm-conf`, `sof-firmware`;
+* добавляет `pipewire-jack`, чтобы pacman не спрашивал провайдера jack;
+* **не меняет shell на zsh** (иначе не сработает автостарт Hyprland из
+  `.bash_profile`);
+* не ставит GPU/CPU-драйверы AMD/Intel/NVIDIA;
+* `gen-monitors.sh` по умолчанию пишет `scale = 1.5` и `transform = 3`
+  (переопределяется `OMEGONEL_MOBILE_TRANSFORM=0..7`);
+* запускает `scripts/mobile-setup.sh` — автологин, `seatd`, `touch2pointer`.
+
+## Ручные шаги
+
+1. Собрать `wvkbd` (экранная клавиатура, нет в официальных репозиториях):
+   ```bash
+   git clone https://aur.archlinux.org/wvkbd.git
+   cd wvkbd && makepkg -si
+   ```
+2. Проверить `touch2pointer`:
+   ```bash
+   systemctl status touch2pointer
+   journalctl -u touch2pointer -n 30
+   ```
+3. Если палец/курсор ходит не в ту сторону — поправить `INVERT_X`/`INVERT_Y`
+   или `SCREEN_W`/`SCREEN_H` в `/usr/local/bin/touch2pointer.py` и
+   `systemctl restart touch2pointer`.
+
+## OnePlus 6T (sdm845-fajita)
+
+* панель `DSI-1`, 1080×2340, `transform = 3`, `scale = 1.5`;
+* тач `Synaptics S3706B` (`rmi4`), устройство `/dev/input/event5`;
+* Wi-Fi `ath10k_snoc` (QCA6174), Bluetooth `btqca`/`hci_uart`;
+* батарея `bq27411-0` (не `BAT*` — Waybar-модуль `battery` её не увидит).
+
+## Универсальность (любой телефон)
+
+- `touch2pointer` сам находит touchscreen по возможностям
+  (`ABS_MT_POSITION_X/Y` + `BTN_TOUCH`), а логический размер и `transform`
+  берёт из `hyprctl monitors -j` — имя модели не важно.
+- Маппинг по умолчанию: `ROTATE=1` (частый landscape). Если курсор попадает
+  не в точку касания — откалибруйте:
+  ```bash
+  omegonel touch-calibrate
+  ```
+  Скрипт попросит коснуться трёх углов (левый верх, правый верх, левый низ)
+  и запишет affine-маппинг в `~/.config/omegonel/touch.conf`.
+- `transform`/`scale` монитора переопределяются в
+  `~/.config/omegonel/mobile.conf` (`TRANSFORM=0..7`, `SCALE=1.5`);
+  пересобрать: `omegonel monitors`.
+- Батарея: Waybar ищет любой `/sys/class/power_supply/*` с `capacity`
+  и нормализует 0..100 / 1000 / 10000 / 100000.

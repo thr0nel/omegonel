@@ -26,10 +26,10 @@ mode="$(cat "$STATE_FILE" 2>/dev/null || printf 'compact')"
 [ "$mode" = "full" ] || mode="compact"
 
 # Иконки Nerd Font: CPU, GPU, RAM, термометр
-ICON_CPU=$'\U000F035B'
-ICON_GPU=$'\U000F0FB2'
-ICON_MEM=$'\uEFC5'
-ICON_TEMP=$'\U000F050F'
+ICON_CPU="󰘚"
+ICON_GPU="󰾲"
+ICON_MEM="󰍛"
+ICON_TEMP=""
 
 # Цвета температуры в полном режиме.
 # Пороги можно подкрутить под своё железо:

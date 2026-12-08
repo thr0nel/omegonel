@@ -1,0 +1,11 @@
+[Unit]
+Description=Touchscreen to virtual mouse bridge (touch2pointer, mobile)
+After=multi-user.target
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/bin/touch2pointer.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

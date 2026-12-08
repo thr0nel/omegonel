@@ -28,6 +28,9 @@ local has_nvidia = file_exists("/sys/module/nvidia")
 
 local mainMod = "SUPER"
 
+-- Мобильный профиль (телефон на mainline-ядре). Создаётся mobile-setup.sh.
+local is_mobile = file_exists(home .. "/.config/omegonel/mobile")
+
 local terminal = "kitty"
 local menu = "rofi -show drun"
 local browser = "firefox"
@@ -148,7 +151,6 @@ hl.config({
 			-- Ноутбучные тачпады: клик двумя пальцами не должен вставлять
 			-- буфер, а прокрутка остаётся двухпальцевой.
 			disable_while_typing = true,
-			scroll_method = "two_finger",
 			middle_button_emulation = true,
 		},
 	},
@@ -165,8 +167,6 @@ hl.config({
 -- На десктопе без тачпада настройки просто не используются.
 hl.config({
 	gestures = {
-		workspace_swipe = true,
-		workspace_swipe_fingers = 3,
 		workspace_swipe_distance = 300,
 		workspace_swipe_cancel_ratio = 0.35,
 		workspace_swipe_min_speed_to_force = 30,
@@ -176,6 +176,9 @@ hl.config({
 		workspace_swipe_forever = false,
 	},
 })
+
+-- Hyprland 0.57: жест тремя пальцами задаётся через hl.gesture.
+hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })
 
 -- ----------------------------------------------------------------------------
 -- 6. ВНЕШНИЙ ВИД И АНИМАЦИИ
@@ -381,11 +384,16 @@ hl.bind(
 hl.bind(mainMod .. " + Home", hl.dsp.exec_cmd(home .. "/.config/waybar/scripts/sysinfo_toggle.sh"))
 
 -- Мультимедиа
-hl.bind(
-	"XF86AudioRaiseVolume",
-	hl.dsp.exec_cmd("wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+"),
-	{ locked = true, repeating = true }
-)
+if is_mobile then
+	-- На телефоне Volume Up — экранная клавиатура (wvkbd)
+	hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd(home .. "/.local/bin/toggle-osk"), { locked = true })
+else
+	hl.bind(
+		"XF86AudioRaiseVolume",
+		hl.dsp.exec_cmd("wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+"),
+		{ locked = true, repeating = true }
+	)
+end
 hl.bind(
 	"XF86AudioLowerVolume",
 	hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"),

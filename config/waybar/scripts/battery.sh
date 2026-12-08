@@ -30,6 +30,14 @@ for b in /sys/class/power_supply/BAT*; do
     [[ -r "$b/capacity" ]] && bats+=("$b")
 done
 
+# Телефоны: батарея может называться не BAT* (например bq27411-0).
+if (( ${#bats[@]} == 0 )); then
+    for b in /sys/class/power_supply/*; do
+        [[ -r "$b/capacity" ]] || continue
+        bats+=("$b")
+    done
+fi
+
 if (( ${#bats[@]} == 0 )); then
     printf '{"text":"","class":"empty","tooltip":""}\n'
     exit 0
@@ -45,6 +53,10 @@ for b in "${bats[@]}"; do
     name="$(basename "$b")"
     cap="$(cat "$b/capacity" 2>/dev/null || echo 0)"
     [[ "$cap" =~ ^[0-9]+$ ]] || cap=0
+    # Мобильные драйверы могут отдавать ёмкость в 0..1000/10000/100000.
+    while (( cap > 100 )); do cap=$((cap / 10)); done
+    (( cap > 100 )) && cap=100
+    (( cap < 0 )) && cap=0
     status="$(cat "$b/status" 2>/dev/null || echo Unknown)"
 
     weight=1

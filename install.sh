@@ -72,6 +72,10 @@ WITH_PLYMOUTH=0
 WITH_AUTOLOGIN=0
 REFRESH_SHUTDOWN=0
 NO_CHSH=0
+NO_CHSH_SET=0
+# Мобильные устройства (aarch64/arm64): телефон на mainline-ядре.
+IS_MOBILE=0
+case "$(uname -m 2>/dev/null)" in aarch64|arm64) IS_MOBILE=1 ;; esac
 NO_HW=0
 NO_TUI=0
 CLEAN=0
@@ -147,7 +151,7 @@ for arg in "$@"; do
         --with-shutdown)           WITH_SHUTDOWN=1 ;;
         --with-plymouth)           WITH_SHUTDOWN=1; WITH_PLYMOUTH=1 ;;
         --with-autologin)          WITH_AUTOLOGIN=1 ;;
-        --no-chsh)                 NO_CHSH=1 ;;
+        --no-chsh)                 NO_CHSH=1; NO_CHSH_SET=1 ;;
         --no-hw)                   NO_HW=1 ;;
         --file-manager=*|--fm=*)
             FILE_MANAGER="${arg#*=}"; APPS_CHOICES_SET=1; SKIP_MENU=1 ;;
@@ -168,6 +172,11 @@ for arg in "$@"; do
             ;;
     esac
 done
+
+# На телефоне смена shell на zsh ломает автологин/старт Hyprland из .bash_profile.
+if (( IS_MOBILE && ! NO_CHSH_SET )); then
+    NO_CHSH=1
+fi
 
 case "$FILE_MANAGER" in
     yazi|dolphin|nautilus|thunar|pcmanfm|none) ;;
@@ -1149,6 +1158,22 @@ install_official() {
     mapfile -t pkgs < <(read_list "$file")
     (( ${#pkgs[@]} )) || return 0
 
+    if (( IS_MOBILE )); then
+        local -a mobile_pkgs=()
+        local mp
+        for mp in "${pkgs[@]}"; do
+            case "$mp" in
+                # x86/desktop-only or conflicting with Kupfer device packages
+                linux|linux-headers|whisper-cpp|rfkill|sddm|uwsm|base|base-devel|alsa-ucm-conf|sof-firmware)
+                    continue ;;
+            esac
+            mobile_pkgs+=("$mp")
+        done
+        pkgs=("${mobile_pkgs[@]}")
+        # pacman иначе спросит провайдера jack и зависнет без TTY
+        pkgs+=(pipewire-jack)
+    fi
+
     say "Официальные пакеты: $(basename "$file") (${#pkgs[@]})"
     printf '  %s\n' "${pkgs[*]}"
     if (( ! ASSUME_YES )) && \
@@ -1180,6 +1205,10 @@ dedupe_words() {
 }
 
 install_vendor_packages() {
+    if (( IS_MOBILE )); then
+        info "мобильное устройство: драйверы GPU/CPU не ставятся"
+        return 0
+    fi
     local cpu v vendor
     local -a vendors=() pkgs=()
     local -A vendor_seen=()
@@ -2220,6 +2249,8 @@ show_completion() {
 ask_reboot() {
     (( DRY_RUN )) && return 0
     (( INTERACTIVE )) || return 0
+    # --yes означает «без вопросов», но не «перезагрузись сам».
+    (( ASSUME_YES )) && return 0
     local answer
     printf '\n%sПерезагрузить сейчас?%s [Y/n] ' "$C_YELLOW" "$C_RESET" >&3
     IFS= read -r answer </dev/tty || answer=""
@@ -2326,6 +2357,21 @@ install_runecast() {
     fi
 }
 
+install_mobile_setup() {
+    local script="$REPO_DIR/scripts/mobile-setup.sh"
+    [[ -x "$script" ]] || return 0
+    local user="${SUDO_USER:-$(id -un)}"
+    if (( DRY_RUN )); then
+        info "[dry-run] $SUDO bash $script --user $user"
+        return 0
+    fi
+    if $SUDO bash "$script" --user "$user"; then
+        ok "мобильный профиль настроен"
+    else
+        warn "mobile-setup завершился с ошибкой"
+    fi
+}
+
 do_install() {
     load_app_choices
     if (( MENU_MODE && ! APPS_CHOICES_SET )); then
@@ -2343,6 +2389,7 @@ do_install() {
     (( WITH_RGB )) && total=$((total + 2))
     (( WITH_AUTOLOGIN )) && total=$((total + 2))
     (( WITH_RUNECAST )) && total=$((total + 20))
+    (( IS_MOBILE )) && total=$((total + 6))
 
     progress_init "$total"
     progress_step "Сводка системы" 2 show_summary
@@ -2371,6 +2418,9 @@ do_install() {
     progress_step "Тема" 3 run_theme
     progress_step "Live-субтитры" 2 run_lyrics_asr
     progress_step "Команды" 2 install_command_stub
+    if (( IS_MOBILE )); then
+        progress_step "Мобильная настройка" 6 install_mobile_setup
+    fi
     if (( WITH_SHUTDOWN || REFRESH_SHUTDOWN )); then
         progress_step "Выключение (root)" 30 install_shutdown_root
     fi

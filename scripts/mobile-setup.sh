@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# ============================================================================
+#  mobile-setup.sh — донастройка телефона (aarch64, mainline-ядро)
+# ============================================================================
+#  Делает:
+#    * маркер ~/.config/omegonel/mobile (включает мобильные бинды в hyprland.lua)
+#    * автологин пользователя на tty1 + автостарт Hyprland из login-shell
+#    * systemd-сервис touch2pointer (тач = курсор/клик + pinch = Ctrl+Wheel)
+#    * seatd (нужен Hyprland при запуске из TTY)
+#
+#  Требует root (запускается установщиком через sudo).
+#  Экранную клавиатуру wvkbd нужно собрать отдельно (AUR), если её нет.
+# ============================================================================
+set -euo pipefail
+
+USER_NAME="${SUDO_USER:-$(id -un)}"
+while (($#)); do
+    case "$1" in
+        --user) shift; USER_NAME="${1:-$USER_NAME}" ;;
+        -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    esac
+    shift
+done
+
+if [[ $EUID -ne 0 ]]; then
+    echo "mobile-setup: запускать через sudo" >&2
+    exit 1
+fi
+
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+HOME_DIR="$(getent passwd "$USER_NAME" | cut -d: -f6)"
+USER_GROUP="$(id -gn "$USER_NAME")"
+
+# 1) мобильный маркер
+install -d -o "$USER_NAME" -g "$USER_GROUP" "$HOME_DIR/.config/omegonel"
+touch "$HOME_DIR/.config/omegonel/mobile"
+chown "$USER_NAME:$USER_GROUP" "$HOME_DIR/.config/omegonel/mobile"
+
+# 1b) профиль монитора: transform/scale (переопределяется mobile.conf)
+MOBILE_CONF="$HOME_DIR/.config/omegonel/mobile.conf"
+if [[ ! -f "$MOBILE_CONF" ]]; then
+    codename=""
+    if [[ -r /etc/kupfer/deviceinfo ]]; then
+        codename="$(sed -n 's/^deviceinfo_codename="\(.*\)"/\1/p' /etc/kupfer/deviceinfo | head -n1)"
+    fi
+    transform=1
+    case "$codename" in
+        *oneplus-fajita*|*oneplus-enchilada*) transform=3 ;;
+    esac
+    cat > "$MOBILE_CONF" <<EOF
+# omegonel mobile profile: monitor transform (0..7) and scale
+TRANSFORM=$transform
+SCALE=1.5
+EOF
+    chown "$USER_NAME:$USER_GROUP" "$MOBILE_CONF"
+fi
+
+# 2) автологин на tty1
+AGETTY="$(command -v agetty || echo /usr/bin/agetty)"
+install -d /etc/systemd/system/getty@tty1.service.d
+cat > /etc/systemd/system/getty@tty1.service.d/autologin.conf <<EOF
+[Service]
+ExecStart=
+ExecStart=-$AGETTY --autologin $USER_NAME --noreset --noclear - \${TERM}
+EOF
+systemctl daemon-reload
+
+# 3) автостарт Hyprland из login-shell
+BP="$HOME_DIR/.bash_profile"
+if ! grep -q OMEGONEL_MOBILE_AUTOSTART "$BP" 2>/dev/null; then
+    cat >> "$BP" <<'EOF'
+
+# OMEGONEL_MOBILE_AUTOSTART
+if [ "$(tty)" = "/dev/tty1" ] && [ -z "$WAYLAND_DISPLAY" ] && [ -z "$HYPRLAND_INSTANCE_SIGNATURE" ]; then
+    if command -v start-hyprland >/dev/null 2>&1; then
+        exec start-hyprland >"$HOME/.local/share/hyprland-start.log" 2>&1
+    else
+        exec Hyprland >"$HOME/.local/share/hyprland-start.log" 2>&1
+    fi
+fi
+EOF
+fi
+chown "$USER_NAME:$USER_GROUP" "$BP"
+
+# 4) touchscreen -> mouse
+pacman -Q python-evdev >/dev/null 2>&1 || pacman -S --needed --noconfirm python-evdev
+install -m755 "$REPO_DIR/local/bin/touch2pointer.py" /usr/local/bin/touch2pointer.py
+install -m644 "$REPO_DIR/system/touch2pointer.service" /etc/systemd/system/touch2pointer.service
+chmod +x "$HOME_DIR/.local/bin/touch-calibrate.py" 2>/dev/null || true
+systemctl daemon-reload
+systemctl enable --now touch2pointer
+
+# 5) seatd + группы
+pacman -Q seatd >/dev/null 2>&1 || pacman -S --needed --noconfirm seatd
+systemctl enable --now seatd
+usermod -aG seat,input "$USER_NAME" 2>/dev/null || true
+
+# 6) wvkbd (экранная клавиатура) — нет в официальных репо
+if ! command -v wvkbd-mobintl >/dev/null 2>&1; then
+    cat >&2 <<'EOF'
+mobile-setup: wvkbd-mobintl не найден — Volume Up не покажет клавиатуру.
+  Соберите wvkbd из AUR:
+    git clone https://aur.archlinux.org/wvkbd.git
+    cd wvkbd && makepkg -si
+EOF
+fi
+
+if [[ ! -f "$HOME_DIR/.config/omegonel/touch.conf" ]]; then
+    cat >&2 <<'EOF'
+mobile-setup: тач использует дефолтный маппинг (rotate=1).
+  Если курсор попадает не в точку касания — откалибруйте (3 касания углов):
+    ~/.local/bin/touch-calibrate.py
+EOF
+fi
+
+echo "mobile-setup: готово (autologin, touch2pointer, seatd)"
