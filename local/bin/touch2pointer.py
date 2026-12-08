@@ -30,7 +30,7 @@ JUMP_DELAY = 0.12
 PINCH_STEP = 60.0
 SCROLL_STEP = 50.0
 SCROLL_START = 30.0
-HI_SENS = 4.0
+HI_SENS = 1.5
 
 
 def read_config():
@@ -337,6 +337,9 @@ def main():
                                 # колесо должно уйти в окно под пальцем
                                 if single_start is not None:
                                     move_cursor(*to_logical(single_start[0], single_start[1]))
+                                # не скроллить накопленным до порога движением
+                                dx = 0.0
+                                dy = 0.0
                             if single_scroll:
                                 hi = int(dy * HI_SENS)
                                 if hi:
