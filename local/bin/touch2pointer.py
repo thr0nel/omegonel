@@ -232,6 +232,7 @@ def main():
     pinch = False
     pinch_last = None
     pinch_acc = 0.0
+    two_mode = None
     scroll_last = None
     scroll_acc_x = 0.0
     scroll_acc_y = 0.0
@@ -250,7 +251,7 @@ def main():
         if steps == 0:
             return
         ui.write(ecodes.EV_KEY, ecodes.KEY_LEFTCTRL, 1)
-        ui.write(ecodes.EV_REL, ecodes.REL_WHEEL, steps)
+        ui.write(ecodes.EV_REL, ecodes.REL_WHEEL_HI_RES, steps * 120)
         ui.syn()
         ui.write(ecodes.EV_KEY, ecodes.KEY_LEFTCTRL, 0)
         ui.syn()
@@ -307,6 +308,7 @@ def main():
                         pinch = False
                         pinch_last = None
                         pinch_acc = 0.0
+                        two_mode = None
                         scroll_last = None
                         scroll_acc_x = scroll_acc_y = 0.0
                         last_x = last_y = None
@@ -314,6 +316,7 @@ def main():
                         pinch = False
                         pinch_last = None
                         pinch_acc = 0.0
+                        two_mode = None
                         scroll_last = None
                         scroll_acc_x = scroll_acc_y = 0.0
                         s, x, y = act[0]
@@ -367,6 +370,7 @@ def main():
                             pinch = True
                             pinch_last = dist
                             pinch_acc = 0.0
+                            two_mode = None
                             scroll_last = (cx, cy)
                             scroll_acc_x = scroll_acc_y = 0.0
                         else:
@@ -375,16 +379,21 @@ def main():
                             dcx = cx - scroll_last[0]
                             dcy = cy - scroll_last[1]
                             scroll_last = (cx, cy)
-                            # изменение расстояния -> pinch, общий сдвиг -> scroll
-                            if abs(d_dist) > abs(dcx) + abs(dcy):
+                            # зафиксировать режим жеста по первому движению
+                            if two_mode is None:
+                                if abs(d_dist) > 3.0:
+                                    two_mode = "pinch"
+                                    scroll_acc_x = scroll_acc_y = 0.0
+                                elif abs(dcx) + abs(dcy) > 3.0:
+                                    two_mode = "scroll"
+                                    pinch_acc = 0.0
+                            if two_mode == "pinch":
                                 pinch_acc += d_dist
-                                scroll_acc_x = scroll_acc_y = 0.0
                                 steps = int(pinch_acc / PINCH_STEP)
                                 if steps:
                                     ctrl_wheel(steps)
                                     pinch_acc -= steps * PINCH_STEP
-                            else:
-                                pinch_acc = 0.0
+                            elif two_mode == "scroll":
                                 scroll_acc_x = 0.5 * scroll_acc_x + 0.5 * dcx
                                 scroll_acc_y = 0.5 * scroll_acc_y + 0.5 * dcy
                                 hi = max(-24, min(24, int(scroll_acc_y * HI_SENS)))
