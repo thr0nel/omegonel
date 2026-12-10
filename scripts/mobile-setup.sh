@@ -106,14 +106,8 @@ ln -sf ../powerkey.service \
 chown -h "$USER_NAME:$USER_GROUP" \
     "$HOME_DIR/.config/systemd/user/default.target.wants/powerkey.service"
 
-# 5b2) Экранная клавиатура: user-сервис, чтобы squeekboard поднимался сам и
-# перезапускался при падении (без него клавиатура «пропадала» после kill).
-if command -v squeekboard >/dev/null 2>&1; then
-    ln -sf ../squeekboard.service \
-        "$HOME_DIR/.config/systemd/user/default.target.wants/squeekboard.service"
-    chown -h "$USER_NAME:$USER_GROUP" \
-        "$HOME_DIR/.config/systemd/user/default.target.wants/squeekboard.service"
-fi
+# 5b2) squeekboard: юнит установлен (config/systemd/user), но не включается —
+# по умолчанию клавиатура райса это wvkbd. Включается через OSK=squeekboard.
 
 # 5c) feedbackd would also handle the alert slider (volume/profile); mask it
 install -d -o "$USER_NAME" -g "$USER_GROUP" "$HOME_DIR/.config/systemd/user"

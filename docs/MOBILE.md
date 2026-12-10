@@ -61,48 +61,35 @@ Arch Linux ARM + Hyprland 0.57). Мобильная ветка включает�
 - Батарея: Waybar ищет любой `/sys/class/power_supply/*` с `capacity`
   и нормализует 0..100 / 1000 / 10000 / 100000.
 
-## Экранная клавиатура (squeekboard)
+## Экранная клавиатура (wvkbd + Win)
 
-По умолчанию на телефоне используется **squeekboard** из `extra` — системная
-клавиатура Phosh, которая сама появляется при фокусе поля ввода и прячется,
-когда фокус уходит (протокол `input-method-v2`, поддерживается Hyprland).
-
-* пакет ставит сам `install.sh` (мобильная ветка);
-* `install.sh` один раз выставляет раскладки:
-  `gsettings set org.gnome.desktop.input-sources sources "[('xkb','us'),('xkb','ru')]"`
-  (пустой список → клавиатура не рисуется, в логе `No system layout present`);
-* `squeekboard` живёт как user-сервис `squeekboard.service` (`Restart=always`)
-  и показывается сам, когда приложение запрашивает ввод (input-method-v2);
-* **Volume Up** показывает/прячет `squeekboard` принудительно через D-Bus
-  (`sm.puri.OSK0.SetVisible`) — не дожидаясь фокуса текстового поля.
-  Одна клавиатура везде.
-
-Ограничение: squeekboard вводит текст через input-method, поэтому там, где
-приложение не запрашивает ввод (игры, Moonlight), клавиатура появится, но
-нажатия никуда не уйдут. Для таких мест есть `wvkbd` (шлёт
-`wl_virtual_keyboard`):
-
-```ini
-OSK=wvkbd   # в ~/.config/omegonel/mobile.conf
-```
-
-### Запасной вариант: wvkbd + Win
-
-`wvkbd` из AUR не имеет Super в основном landscape-слое (только в special).
-Соберите пропатченную версию (клавиша `Win` = sticky Super):
+По умолчанию — кастомная сборка `wvkbd` (`~/.local/bin/wvkbd-mobintl`),
+которую собирает `scripts/build-wvkbd-mobile.sh`: верхний ряд
+`CTRL ESC ⇥ ↑ ↓ ← → Home Win`, цифровой ряд, высота 340 px в landscape,
+серые модификаторы и синий Enter. Volume Up показывает и прячет её.
 
 ```bash
-omegonel wvkbd-build
+omegonel wvkbd-build   # пересобрать (нужен sudo)
 ```
 
-Открыть/закрыть клавиатуру: **Volume Up**. `Win` + клавиша = `Super` + клавиша
-(например `Win`+`R` → rofi, `Win`+`Q` → терминал).
+`Win` — залипающий `Super`: `Win`+`Q` → терминал и т.п.
 
-Скрипт: `scripts/build-wvkbd-mobile.sh` (пинованная v0.21, патч layout,
-`make`, установка в `/usr/bin/wvkbd-mobintl`).
+### Альтернатива: squeekboard
 
-> Установка бинарника требует `sudo`: запускайте из терминала телефона или
-> через `ssh -t`, чтобы sudo смог спросить пароль.
+```bash
+pacman -S squeekboard
+```
+
+и в `~/.config/omegonel/mobile.conf`:
+
+```ini
+OSK=squeekboard
+```
+
+Volume Up будет переключать видимость squeekboard через D-Bus
+(`sm.puri.OSK0.SetVisible`), юнит `squeekboard.service` поднимается по
+требованию. Ограничение: squeekboard вводит текст через input-method, поэтому
+в играх и в стриме Moonlight нажатия не дойдут — там нужен wvkbd.
 
 ## Сон и кнопка Power
 

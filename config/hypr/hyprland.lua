@@ -95,14 +95,9 @@ hl.on("hyprland.start", function()
 	if is_mobile then
 		hl.exec_cmd(home .. "/.local/bin/alert-slider.py")
 	end
-	-- Экранная клавиатура: squeekboard сама показывается при фокусе поля ввода
-	-- (input-method-v2) и прячется, когда оно теряет фокус. wvkbd запускается
-	-- вручную по Volume Up как запасной вариант (см. ~/.local/bin/toggle-osk).
-	if is_mobile and file_exists("/usr/bin/squeekboard") then
-		-- Если клавиатуру уже поднял user-сервис squeekboard.service — не
-		-- плодим второй процесс.
-		hl.exec_cmd("pgrep -x squeekboard >/dev/null || squeekboard")
-	end
+	-- Экранная клавиатура: по умолчанию — кастомный wvkbd по Volume Up
+	-- (~/.local/bin/toggle-osk). squeekboard автоматически не запускаем,
+	-- иначе он перекроет wvkbd; включается через OSK=squeekboard.
 	-- ПК-хост стриминга: держим виртуальный экран 2340x1080, чтобы Sunshine
 	-- кодировал кадр под экран телефона без чёрных полос.
 	hl.exec_cmd("command -v sunshine >/dev/null && " .. home .. "/.local/bin/stream-host ensure")

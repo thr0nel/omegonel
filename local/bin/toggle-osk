@@ -1,11 +1,13 @@
 #!/bin/sh
 # Переключение экранной клавиатуры (мобильный профиль).
 #
-# По умолчанию одна клавиатура на всё — squeekboard. Volume Up показывает и
-# прячет её принудительно через D-Bus (sm.puri.OSK0.SetVisible), не дожидаясь
-# фокуса текстового поля. Запасной вариант — wvkbd: OSK=wvkbd в
-# ~/.config/omegonel/mobile.conf (он умеет работать там, где нет text-input,
-# например в играх, потому что шлёт wl_virtual_keyboard).
+# По умолчанию — кастомная сборка wvkbd из scripts/build-wvkbd-mobile.sh
+# (~/.local/bin/wvkbd-mobintl): раскладка с CTRL/ESC/стрелками/Win, высота 340.
+# Volume Up показывает/прячет её.
+#
+# squeekboard остаётся как альтернатива: OSK=squeekboard в
+# ~/.config/omegonel/mobile.conf. Тогда Volume Up переключает его видимость
+# через D-Bus (sm.puri.OSK0.SetVisible).
 
 set -eu
 
@@ -15,86 +17,66 @@ if [ -r "$CONF" ]; then
     . "$CONF"
 fi
 
-OSK="${OSK:-squeekboard}"
-
-SB_DEST=sm.puri.OSK0
-SB_PATH=/sm/puri/OSK0
-
-sb_get() {
-    gdbus call --session --dest "$SB_DEST" --object-path "$SB_PATH" \
-        --method org.freedesktop.DBus.Properties.Get sm.puri.OSK0 Visible 2>/dev/null || true
-}
-
-sb_set() {
-    gdbus call --session --dest "$SB_DEST" --object-path "$SB_PATH" \
-        --method sm.puri.OSK0.SetVisible "$1" >/dev/null 2>&1
-}
-
-sb_running() {
-    [ -n "$(sb_get)" ]
-}
-
-ensure_squeekboard() {
-    if ! sb_running; then
-        if ! pgrep -x squeekboard >/dev/null 2>&1; then
-            systemctl --user start squeekboard.service 2>/dev/null || true
-        fi
-        # ждём регистрации D-Bus-имени (до ~2 с)
-        i=0
-        while [ "$i" -lt 20 ]; do
-            sb_running && break
-            sleep 0.1
-            i=$((i + 1))
-        done
-    fi
-}
-
-pad_sources() {
-    have="$(gsettings get org.gnome.desktop.input-sources sources 2>/dev/null || true)"
-    case "$have" in
-        ""|"[]"|"@a(ss) []")
-            gsettings set org.gnome.desktop.input-sources sources \
-                "[('xkb','us'),('xkb','ru')]" 2>/dev/null || true
-            ;;
-    esac
-}
+OSK="${OSK:-wvkbd}"
 
 case "$OSK" in
+    wvkbd)
+        # Пользовательская сборка имеет приоритет над /usr/bin.
+        OSK_BIN="${WVKBD_BIN:-$HOME/.local/bin/wvkbd-mobintl}"
+        [ -x "$OSK_BIN" ] || OSK_BIN="wvkbd-mobintl"
+        # высота: портрет / landscape (как в макете райса)
+        OSK_HEIGHT="${WVKBD_HEIGHT:-300}"
+        OSK_LANDSCAPE_HEIGHT="${WVKBD_LANDSCAPE_HEIGHT:-340}"
+
+        if pgrep -x wvkbd-mobintl >/dev/null 2>&1; then
+            pkill -x wvkbd-mobintl
+        else
+            # чтобы не было второй клавиатуры поверх
+            systemctl --user stop squeekboard.service 2>/dev/null || true
+            pkill -x squeekboard 2>/dev/null || true
+            exec "$OSK_BIN" -H "$OSK_HEIGHT" -L "$OSK_LANDSCAPE_HEIGHT" --no-popup
+        fi
+        ;;
     squeekboard)
+        SB_DEST=sm.puri.OSK0
+        SB_PATH=/sm/puri/OSK0
         command -v squeekboard >/dev/null 2>&1 || {
             echo "toggle-osk: squeekboard не установлен (pacman -S squeekboard)" >&2
             exit 1
         }
+        sb_get() {
+            gdbus call --session --dest "$SB_DEST" --object-path "$SB_PATH" \
+                --method org.freedesktop.DBus.Properties.Get sm.puri.OSK0 Visible 2>/dev/null || true
+        }
+        sb_set() {
+            gdbus call --session --dest "$SB_DEST" --object-path "$SB_PATH" \
+                --method sm.puri.OSK0.SetVisible "$1" >/dev/null 2>&1
+        }
         pkill -x wvkbd-mobintl 2>/dev/null || true
-        pad_sources
-        ensure_squeekboard
-        if ! sb_running; then
-            # сервис не поднялся — хотя бы запустим напрямую
-            exec squeekboard
+        # раскладки squeekboard берёт из GNOME input-sources
+        have="$(gsettings get org.gnome.desktop.input-sources sources 2>/dev/null || true)"
+        case "$have" in
+            ""|"[]"|"@a(ss) []")
+                gsettings set org.gnome.desktop.input-sources sources \
+                    "[('xkb','us'),('xkb','ru')]" 2>/dev/null || true
+                ;;
+        esac
+        if ! pgrep -x squeekboard >/dev/null 2>&1; then
+            systemctl --user start squeekboard.service 2>/dev/null || true
+            i=0
+            while [ "$i" -lt 20 ] && [ -z "$(sb_get)" ]; do
+                sleep 0.1
+                i=$((i + 1))
+            done
         fi
+        [ -n "$(sb_get)" ] || exec squeekboard
         case "$(sb_get)" in
             *true*) sb_set false ;;
             *) sb_set true ;;
         esac
         ;;
-    wvkbd)
-        OSK_BIN="${WVKBD_BIN:-$HOME/.local/bin/wvkbd-mobintl}"
-        [ -x "$OSK_BIN" ] || OSK_BIN="wvkbd-mobintl"
-        if pgrep -x wvkbd-mobintl >/dev/null 2>&1; then
-            pkill -x wvkbd-mobintl
-        else
-            # на время wvkbd squeekboard не нужен, но после выхода вернём его
-            systemctl --user stop squeekboard.service 2>/dev/null || true
-            "$OSK_BIN" -L 220 \
-                --press 6e6e6e --press-sp ffd60a \
-                --text-press ffffff --text-press-sp 000000 \
-                --no-popup &
-            wait $! || true
-            systemctl --user start squeekboard.service 2>/dev/null || true
-        fi
-        ;;
     *)
-        echo "toggle-osk: неизвестная клавиатура OSK=$OSK (ожидается squeekboard или wvkbd)" >&2
+        echo "toggle-osk: неизвестная клавиатура OSK=$OSK (ожидается wvkbd или squeekboard)" >&2
         exit 1
         ;;
 esac
