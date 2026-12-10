@@ -144,6 +144,12 @@ hl.env("XCURSOR_SIZE", "24")
 hl.env("QT_QPA_PLATFORM", "wayland")
 hl.env("QT_QPA_PLATFORMTHEME", "qt5ct")
 hl.env("MOZ_ENABLE_WAYLAND", "1")
+-- На телефоне логин-шелл в /etc/passwd остаётся bash (иначе не сработает
+-- автостарт Hyprland из .bash_profile), поэтому zsh сообщаем окружением:
+-- его видят терминалы и все программы, запускающие оболочку.
+if is_mobile then
+	hl.env("SHELL", "/usr/bin/zsh")
+end
 
 -- ----------------------------------------------------------------------------
 -- 5. ВВОД (клавиатура, мышь, тачпад)

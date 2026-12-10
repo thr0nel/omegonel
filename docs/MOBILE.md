@@ -11,7 +11,9 @@ Arch Linux ARM + Hyprland 0.57). Мобильная ветка включает�
   `alsa-ucm-conf`, `sof-firmware`;
 * добавляет `pipewire-jack`, чтобы pacman не спрашивал провайдера jack;
 * **не меняет shell на zsh** (иначе не сработает автостарт Hyprland из
-  `.bash_profile`);
+  `.bash_profile`); при этом терминалы запускают zsh явно
+  (`shell /usr/bin/zsh` в kitty, `shell=` в foot) и Hyprland выставляет
+  `SHELL=/usr/bin/zsh`, так что райсовый prompt и автодополнение работают;
 * не ставит GPU/CPU-драйверы AMD/Intel/NVIDIA;
 * `gen-monitors.sh` по умолчанию пишет `scale = 1.5` и `transform = 3`
   (переопределяется `OMEGONEL_MOBILE_TRANSFORM=0..7`);
