@@ -48,10 +48,13 @@ case "$OSK" in
                 ;;
         esac
         if pgrep -x squeekboard >/dev/null 2>&1; then
-            pkill -x squeekboard
+            # Перезапуск заставляет клавиатуру снова показаться (и не «убивает»
+            # её насовсем, как раньше: service поднимет процесс обратно).
+            systemctl --user restart squeekboard.service 2>/dev/null ||
+                { pkill -x squeekboard; exec squeekboard; }
         else
             pkill_other squeekboard
-            exec squeekboard
+            systemctl --user start squeekboard.service 2>/dev/null || exec squeekboard
         fi
         ;;
     wvkbd)

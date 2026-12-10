@@ -99,7 +99,9 @@ hl.on("hyprland.start", function()
 	-- (input-method-v2) и прячется, когда оно теряет фокус. wvkbd запускается
 	-- вручную по Volume Up как запасной вариант (см. ~/.local/bin/toggle-osk).
 	if is_mobile and file_exists("/usr/bin/squeekboard") then
-		hl.exec_cmd("squeekboard")
+		-- Если клавиатуру уже поднял user-сервис squeekboard.service — не
+		-- плодим второй процесс.
+		hl.exec_cmd("pgrep -x squeekboard >/dev/null || squeekboard")
 	end
 	-- иконки приложений на индикаторах рабочих столов waybar
 	hl.exec_cmd(home .. "/.config/waybar/scripts/workspace_apps.py")

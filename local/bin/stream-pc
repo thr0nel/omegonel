@@ -1,0 +1,75 @@
+#!/bin/sh
+# Стрим игр с ПК: Moonlight-клиент на телефоне, Sunshine-хост на ПК.
+#
+# Использование:
+#   stream-pc [--usb|--wifi] [приложение]
+#
+#   --usb   (по умолчанию, если кабель подключён) — ПК по USB 172.16.42.2.
+#           Wi-Fi на время сессии выключается: иначе Moonlight цепляется за
+#           Wi-Fi-адрес того же хоста и лагает (особенно на 2.4 ГГц).
+#   --wifi  — ПК по Wi-Fi, адрес из STREAM_HOST (~/.config/omegonel/mobile.conf).
+#
+# Переменные: STREAM_HOST, STREAM_APP (по умолчанию Desktop),
+#             STREAM_RES (2340x1080), STREAM_BITRATE (15000).
+
+set -eu
+
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/omegonel/mobile.conf"
+if [ -r "$CONF" ]; then
+    # shellcheck disable=SC1090
+    . "$CONF"
+fi
+
+MODE=auto
+case "${1:-}" in
+    --usb) MODE=usb; shift ;;
+    --wifi) MODE=wifi; shift ;;
+esac
+
+APP="${1:-${STREAM_APP:-Desktop}}"
+
+usb_up() {
+    ip -4 -br addr show usb0 2>/dev/null | grep -q '172\.16\.42\.1'
+}
+
+if [ "$MODE" = wifi ]; then
+    HOST="${STREAM_HOST:-}"
+elif [ "$MODE" = usb ] || usb_up; then
+    HOST=172.16.42.2
+else
+    HOST="${STREAM_HOST:-}"
+fi
+
+if [ -z "$HOST" ]; then
+    echo "stream-pc: задайте STREAM_HOST в ~/.config/omegonel/mobile.conf" >&2
+    exit 1
+fi
+
+command -v moonlight >/dev/null 2>&1 || {
+    echo "stream-pc: moonlight не установлен (pacman -S moonlight-qt)" >&2
+    exit 1
+}
+
+# Для USB гасим Wi-Fi, иначе Moonlight уходит на него (хосту соответствует
+# один uniqueid, и клиент запоминает последний онлайн-адрес).
+WIFI_WAS_ON=0
+if [ "$HOST" = 172.16.42.2 ] && command -v nmcli >/dev/null 2>&1 &&
+   nmcli radio wifi 2>/dev/null | grep -q enabled; then
+    if sudo nmcli radio wifi off; then
+        WIFI_WAS_ON=1
+    fi
+fi
+
+restore_wifi() {
+    if [ "$WIFI_WAS_ON" = 1 ]; then
+        sudo nmcli radio wifi on 2>/dev/null || true
+    fi
+}
+trap 'restore_wifi' EXIT
+trap 'restore_wifi; exit 130' INT TERM
+
+moonlight stream "$HOST" "$APP" \
+    --resolution "${STREAM_RES:-2340x1080}" \
+    --fps 60 \
+    --bitrate "${STREAM_BITRATE:-15000}" \
+    --display-mode fullscreen

@@ -1,0 +1,12 @@
+[Unit]
+Description=Экранная клавиатура (squeekboard)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/squeekboard
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target
