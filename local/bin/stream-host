@@ -1,0 +1,51 @@
+#!/bin/sh
+# Подготовка ПК к стриму на телефон (Sunshine + Moonlight).
+#
+#   stream-host ensure   — создать виртуальный экран HEADLESS-1 2340x1080
+#   stream-host on       — ensure + Steam/Big Picture/игры открываются на нём
+#   stream-host off      — снять правила (hyprctl reload), игры снова на мониторе
+#   stream-host remove   — off + удалить виртуальный экран
+#
+# Зачем: экран телефона 19.5:9, монитор ПК 16:9. Если стримить монитор,
+# Moonlight вписывает картинку с чёрными полосами. Виртуальный выход с
+# разрешением телефона Sunshine кодирует 1:1 — полос нет.
+#
+# `on` нужен, чтобы Big Picture и игры, запущенные из него, открывались на
+# виртуальном экране (правила Hyprland по классу окна). `off` возвращает всё
+# как было: достаточно hyprctl reload, правила добавлены динамически.
+
+set -eu
+
+MON="${STREAM_MONITOR:-HEADLESS-1}"
+RES="${STREAM_RESOLUTION:-2340x1080}"
+
+have_headless() {
+    hyprctl monitors -j 2>/dev/null | grep -q "\"name\": \"$MON\""
+}
+
+ensure() {
+    if ! have_headless; then
+        hyprctl output create headless >/dev/null
+        sleep 0.3
+    fi
+    hyprctl eval "hl.monitor({output=\"$MON\", mode=\"${RES}@60\", position=\"auto\", scale=1})" >/dev/null
+}
+
+rules() {
+    hyprctl eval 'hl.window_rule({name="stream-steam", match={class="^steam$"}, monitor="HEADLESS-1"})' >/dev/null
+    hyprctl eval 'hl.window_rule({name="stream-games", match={class="^steam_app_.*"}, monitor="HEADLESS-1"})' >/dev/null
+}
+
+case "${1:-ensure}" in
+    ensure) ensure ;;
+    on) ensure; rules ;;
+    off) hyprctl reload >/dev/null ;;
+    remove)
+        hyprctl reload >/dev/null
+        hyprctl output remove "$MON" >/dev/null 2>&1 || true
+        ;;
+    *)
+        echo "usage: stream-host {ensure|on|off|remove}" >&2
+        exit 1
+        ;;
+esac

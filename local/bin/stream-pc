@@ -10,7 +10,7 @@
 #   --wifi  — ПК по Wi-Fi, адрес из STREAM_HOST (~/.config/omegonel/mobile.conf).
 #
 # Переменные: STREAM_HOST, STREAM_APP (по умолчанию Desktop),
-#             STREAM_RES (2340x1080), STREAM_BITRATE (15000).
+#             STREAM_RES (1560x720), STREAM_BITRATE (15000).
 
 set -eu
 
@@ -69,7 +69,7 @@ trap 'restore_wifi' EXIT
 trap 'restore_wifi; exit 130' INT TERM
 
 moonlight stream "$HOST" "$APP" \
-    --resolution "${STREAM_RES:-2340x1080}" \
+    --resolution "${STREAM_RES:-1560x720}" \
     --fps 60 \
     --bitrate "${STREAM_BITRATE:-15000}" \
     --display-mode fullscreen
