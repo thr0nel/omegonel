@@ -19,7 +19,8 @@ Arch Linux ARM + Hyprland 0.57). Мобильная ветка включает�
 
 ## Ручные шаги
 
-1. Собрать `wvkbd` (экранная клавиатура, нет в официальных репозиториях):
+1. Экранная клавиатура — `squeekboard`, ставится установщиком (`extra`).
+   Запасной вариант: собрать `wvkbd` (нет в официальных репозиториях):
    ```bash
    git clone https://aur.archlinux.org/wvkbd.git
    cd wvkbd && makepkg -si
@@ -58,7 +59,27 @@ Arch Linux ARM + Hyprland 0.57). Мобильная ветка включает�
 - Батарея: Waybar ищет любой `/sys/class/power_supply/*` с `capacity`
   и нормализует 0..100 / 1000 / 10000 / 100000.
 
-## Экранная клавиатура (wvkbd + Win)
+## Экранная клавиатура (squeekboard)
+
+По умолчанию на телефоне используется **squeekboard** из `extra` — системная
+клавиатура Phosh, которая сама появляется при фокусе поля ввода и прячется,
+когда фокус уходит (протокол `input-method-v2`, поддерживается Hyprland).
+
+* пакет ставит сам `install.sh` (мобильная ветка);
+* `install.sh` один раз выставляет раскладки:
+  `gsettings set org.gnome.desktop.input-sources sources "[('xkb','us'),('xkb','ru')]"`
+  (пустой список → клавиатура не рисуется, в логе `No system layout present`);
+* показать/скрыть вручную: **Volume Up** (`~/.local/bin/toggle-osk`);
+* `squeekboard` запускается хуком `hyprland.start`, поэтому клава появляется
+  автоматически, без Volume Up.
+
+Выбор клавиатуры и откат на wvkbd — в `~/.config/omegonel/mobile.conf`:
+
+```ini
+OSK=squeekboard   # или OSK=wvkbd
+```
+
+### Запасной вариант: wvkbd + Win
 
 `wvkbd` из AUR не имеет Super в основном landscape-слое (только в special).
 Соберите пропатченную версию (клавиша `Win` = sticky Super):

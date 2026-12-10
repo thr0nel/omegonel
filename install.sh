@@ -1182,6 +1182,9 @@ install_official() {
         pkgs=("${mobile_pkgs[@]}")
         # pacman иначе спросит провайдера jack и зависнет без TTY
         pkgs+=(pipewire-jack)
+        # Экранная клавиатура Phosh: в extra, на телефоне работает через
+        # input-method-v2 (Hyprland >= 0.4x). wvkbd остаётся запасным вариантом.
+        pkgs+=(squeekboard)
     fi
 
     say "Официальные пакеты: $(basename "$file") (${#pkgs[@]})"
@@ -2380,6 +2383,27 @@ install_mobile_setup() {
     else
         warn "mobile-setup завершился с ошибкой"
     fi
+    configure_osk
+}
+
+# squeekboard берёт раскладки из GNOME input-sources. Пустой список = пустая
+# клавиатура ("No system layout present"), поэтому задаём us+ru один раз.
+configure_osk() {
+    (( IS_MOBILE )) || return 0
+    have squeekboard || return 0
+    (( DRY_RUN )) && { info "[dry-run] gsettings set org.gnome.desktop.input-sources sources"; return 0; }
+    local sources
+    sources="$(gsettings get org.gnome.desktop.input-sources sources 2>/dev/null || true)"
+    case "$sources" in
+        ""|"[]"|"@a(ss) []")
+            if gsettings set org.gnome.desktop.input-sources sources \
+                "[('xkb','us'),('xkb','ru')]" 2>/dev/null; then
+                ok "раскладки экранной клавиатуры: us, ru"
+            else
+                warn "не удалось задать раскладки squeekboard (нет сессии dconf)"
+            fi
+            ;;
+    esac
 }
 
 do_install() {

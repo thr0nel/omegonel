@@ -1,10 +1,75 @@
 #!/bin/sh
-# Toggle the wvkbd on-screen keyboard (mobile profile).
-if pgrep -x wvkbd-mobintl >/dev/null 2>&1; then
-    pkill -x wvkbd-mobintl
-else
-    exec wvkbd-mobintl -L 220 \
-        --press 6e6e6e --press-sp ffd60a \
-        --text-press ffffff --text-press-sp 000000 \
-        --no-popup
+# Переключение экранной клавиатуры (мобильный профиль).
+#
+# Клавиатура выбирается переменной OSK в ~/.config/omegonel/mobile.conf
+# (или в окружении): squeekboard | wvkbd. По умолчанию берётся squeekboard,
+# если он установлен, иначе wvkbd-mobintl.
+#
+# squeekboard (Phosh) берёт раскладки из org.gnome.desktop.input-sources;
+# при пустом значении он ничего не показывает ("No system layout present"),
+# поэтому скрипт сам выставляет us+ru.
+
+set -eu
+
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/omegonel/mobile.conf"
+if [ -r "$CONF" ]; then
+    # shellcheck disable=SC1090
+    . "$CONF"
 fi
+
+OSK="${OSK:-}"
+if [ -z "$OSK" ]; then
+    if command -v squeekboard >/dev/null 2>&1; then
+        OSK=squeekboard
+    else
+        OSK=wvkbd
+    fi
+fi
+
+# Две клавиатуры одновременно не нужны.
+pkill_other() {
+    case "$1" in
+        squeekboard) pkill -x wvkbd-mobintl 2>/dev/null || true ;;
+        wvkbd) pkill -x squeekboard 2>/dev/null || true ;;
+    esac
+}
+
+case "$OSK" in
+    squeekboard)
+        if ! command -v squeekboard >/dev/null 2>&1; then
+            echo "toggle-osk: squeekboard не установлен (pacman -S squeekboard)" >&2
+            exit 1
+        fi
+        have="$(gsettings get org.gnome.desktop.input-sources sources 2>/dev/null || true)"
+        case "$have" in
+            ""|"[]"|"@a(ss) []")
+                gsettings set org.gnome.desktop.input-sources sources \
+                    "[('xkb','us'),('xkb','ru')]" 2>/dev/null || true
+                ;;
+        esac
+        if pgrep -x squeekboard >/dev/null 2>&1; then
+            pkill -x squeekboard
+        else
+            pkill_other squeekboard
+            exec squeekboard
+        fi
+        ;;
+    wvkbd)
+        # Пользовательская сборка из scripts/build-wvkbd-mobile.sh имеет приоритет.
+        OSK_BIN="${WVKBD_BIN:-$HOME/.local/bin/wvkbd-mobintl}"
+        [ -x "$OSK_BIN" ] || OSK_BIN="wvkbd-mobintl"
+        if pgrep -x wvkbd-mobintl >/dev/null 2>&1; then
+            pkill -x wvkbd-mobintl
+        else
+            pkill_other wvkbd
+            exec "$OSK_BIN" -L 220 \
+                --press 6e6e6e --press-sp ffd60a \
+                --text-press ffffff --text-press-sp 000000 \
+                --no-popup
+        fi
+        ;;
+    *)
+        echo "toggle-osk: неизвестная клавиатура OSK=$OSK (ожидается squeekboard или wvkbd)" >&2
+        exit 1
+        ;;
+esac

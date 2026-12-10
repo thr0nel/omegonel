@@ -95,6 +95,12 @@ hl.on("hyprland.start", function()
 	if is_mobile then
 		hl.exec_cmd(home .. "/.local/bin/alert-slider.py")
 	end
+	-- Экранная клавиатура: squeekboard сама показывается при фокусе поля ввода
+	-- (input-method-v2) и прячется, когда оно теряет фокус. wvkbd запускается
+	-- вручную по Volume Up как запасной вариант (см. ~/.local/bin/toggle-osk).
+	if is_mobile and file_exists("/usr/bin/squeekboard") then
+		hl.exec_cmd("squeekboard")
+	end
 	-- иконки приложений на индикаторах рабочих столов waybar
 	hl.exec_cmd(home .. "/.config/waybar/scripts/workspace_apps.py")
 	-- все панели Quickshell одним процессом: уведомления и история,
@@ -394,7 +400,7 @@ hl.bind(mainMod .. " + Home", hl.dsp.exec_cmd(home .. "/.config/waybar/scripts/s
 
 -- Мультимедиа
 if is_mobile then
-	-- На телефоне Volume Up — экранная клавиатура (wvkbd)
+	-- На телефоне Volume Up — экранная клавиатура (squeekboard, запасная — wvkbd)
 	hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd(home .. "/.local/bin/toggle-osk"), { locked = true })
 else
 	hl.bind(

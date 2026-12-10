@@ -104,12 +104,13 @@ install -d -o "$USER_NAME" -g "$USER_GROUP" "$HOME_DIR/.config/systemd/user"
 ln -sf /dev/null "$HOME_DIR/.config/systemd/user/fbd-alert-slider.service"
 chown -h "$USER_NAME:$USER_GROUP" "$HOME_DIR/.config/systemd/user/fbd-alert-slider.service"
 
-# 6) wvkbd (экранная клавиатура) — нет в официальных репо
-if ! command -v wvkbd-mobintl >/dev/null 2>&1; then
+# 6) Экранная клавиатура: squeekboard — основная, wvkbd — запасная
+if ! command -v squeekboard >/dev/null 2>&1 &&
+   ! command -v wvkbd-mobintl >/dev/null 2>&1; then
     cat >&2 <<'EOF'
-mobile-setup: wvkbd-mobintl не найден — Volume Up не покажет клавиатуру.
-  Соберите wvkbd с клавишей Win:
-    omegonel wvkbd-build
+mobile-setup: нет ни squeekboard, ни wvkbd-mobintl — Volume Up не покажет клавиатуру.
+  Поставьте основную:   pacman -S squeekboard
+  Или соберите запасную: omegonel wvkbd-build
 EOF
 fi
 
