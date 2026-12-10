@@ -127,3 +127,9 @@ omegonel wvkbd-build
   ставит `bootmac-bluetooth.service` с таймаутом 20 с;
 * отключены `NetworkManager-wait-online.service` и `haveged.service`
   (загрузка и энтропия ядра).
+
+## Стриминг игр с ПК
+
+Steam-игры без эмуляции проще всего стримить с ПК (Sunshine + Moonlight).
+Настройка хоста, пейринг, виртуальный выход под 19.5:9 и запуск через
+`stream-pc` — в [STREAMING.md](STREAMING.md).

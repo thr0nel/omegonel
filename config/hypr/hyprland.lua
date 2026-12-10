@@ -557,3 +557,10 @@ if not ok then
 end
 
 hl.animation({ leaf = "specialWorkspace", enabled = true, speed = 4, bezier = "default", style = "slidevert" })
+
+-- Moonlight: стрим с ПК раскрывается на весь экран телефона
+hl.window_rule({
+	name = "moonlight-fullscreen",
+	match = { class = "^com\\.moonlight_stream\\.Moonlight$" },
+	fullscreen = true,
+})
