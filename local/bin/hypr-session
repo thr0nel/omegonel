@@ -758,6 +758,15 @@ def _match_firefox_group(
     return None
 
 
+def _pid_children(pid: int) -> list[int]:
+    """PID прямых дочерних процессов (linux: /proc/<pid>/task/<pid>/children)."""
+    try:
+        raw = (Path("/proc") / str(pid) / "task" / str(pid) / "children").read_text()
+    except OSError:
+        return []
+    return [int(item) for item in raw.split() if item.isdigit()]
+
+
 def _proc_environ_value(pid: int, key: str) -> str:
     try:
         raw = (Path("/proc") / str(pid) / "environ").read_bytes()
@@ -773,7 +782,15 @@ def _proc_environ_value(pid: int, key: str) -> str:
 def _kitty_session_for_pid(pid: int) -> str:
     address = _proc_environ_value(pid, "KITTY_LISTEN_ON")
     if not address:
-        return ""
+        # kitty экспортирует KITTY_LISTEN_ON своим детям, но не себе самому,
+        # поэтому смотрим ещё и в окружение дочерних процессов.
+        for child in _pid_children(pid):
+            address = _proc_environ_value(child, "KITTY_LISTEN_ON")
+            if address:
+                break
+    if not address:
+        # Запасной вариант: сокет инстанса kitty называется unix:@kitty-<pid>.
+        address = f"unix:@kitty-{pid}"
     exe = shutil.which("kitty")
     if not exe:
         return ""
