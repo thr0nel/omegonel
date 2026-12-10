@@ -1,0 +1,5 @@
+# Перекрывает /usr/lib/udev/rules.d/90-bootmac-bluetooth.rules (udev берёт
+# файл с тем же именем из /etc вместо /usr/lib).
+# bootmac в RUN+= блокировал udev-worker до 3 минут: btmgmt может зависнуть,
+# а сам скрипт ждёт бесконечно. MAC ставит bootmac-bluetooth.service уже
+# после старта bluetooth (см. drop-in с timeout).

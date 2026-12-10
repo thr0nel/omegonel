@@ -129,4 +129,26 @@ mobile-setup: тач использует дефолтный маппинг (rot
 EOF
 fi
 
-echo "mobile-setup: готово (autologin, touch2pointer, seatd)"
+# 7) Питание и память: zram, быстрый сон, bootmac не блокирует загрузку
+pacman -Q zram-generator >/dev/null 2>&1 || pacman -S --needed --noconfirm zram-generator
+install -Dm644 "$REPO_DIR/system/zram-generator.conf" /etc/systemd/zram-generator.conf
+install -Dm644 "$REPO_DIR/system/sysctl.d/99-zram.conf" /etc/sysctl.d/99-zram.conf
+install -Dm644 "$REPO_DIR/system/udev/90-bootmac-bluetooth.rules" \
+    /etc/udev/rules.d/90-bootmac-bluetooth.rules
+install -Dm644 "$REPO_DIR/system/systemd/bootmac-bluetooth.service.d/timeout.conf" \
+    /etc/systemd/system/bootmac-bluetooth.service.d/timeout.conf
+install -Dm644 "$REPO_DIR/system/logind.d/20-omegonel-mobile.conf" \
+    /etc/systemd/logind.conf.d/20-omegonel-mobile.conf
+
+# Ждать online-сеть при загрузке телефону незачем, а энтропию даёт ядро.
+systemctl disable --now NetworkManager-wait-online.service haveged.service 2>/dev/null || true
+
+udevadm control --reload 2>/dev/null || true
+systemctl daemon-reload
+sysctl --system >/dev/null 2>&1 || true
+# logind перечитывает InhibitDelayMaxSec только при перезапуске
+systemctl restart systemd-logind 2>/dev/null || true
+systemctl start systemd-zram-setup@zram0.service 2>/dev/null || true
+systemctl start dev-zram0.swap 2>/dev/null || true
+
+echo "mobile-setup: готово (autologin, touch2pointer, seatd, zram, сон)"

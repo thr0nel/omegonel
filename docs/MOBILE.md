@@ -111,3 +111,19 @@ omegonel wvkbd-build
 * `systemd 262` не читает хуки из `/etc/systemd/system-sleep/`, поэтому
   старый sleep-хук больше не используется;
 * **SUPER + Tab** — явный сон (`~/.local/bin/power-sleep.sh`).
+
+## Питание и память
+
+`mobile-setup.sh` настраивает телефон «на батарейку»:
+
+* **zram** (`zram-generator`, zstd, `min(ram/2, 4G)`) — сжатый swap в RAM:
+  спасает от OOM при тяжёлом Firefox, не изнашивая UFS. Плюс
+  `vm.swappiness=100`, `vm.page-cluster=0` (`system/sysctl.d/99-zram.conf`);
+* **быстрый сон**: `InhibitDelayMaxSec=1` в logind — Power отправляет в сон
+  за ~1 с, а не 3–4 с, пока NetworkManager/ModemManager/UPower отпускают
+  delay-инхибиторы;
+* **bootmac**: udev-правило для `hci0` перекрыто (`system/udev/`), потому что
+  `bootmac` в `RUN+=` мог висеть до 3 минут и задерживать загрузку; MAC
+  ставит `bootmac-bluetooth.service` с таймаутом 20 с;
+* отключены `NetworkManager-wait-online.service` и `haveged.service`
+  (загрузка и энтропия ядра).
