@@ -1,13 +1,14 @@
 #!/bin/sh
 # Переключение экранной клавиатуры (мобильный профиль).
 #
-# Клавиатура выбирается переменной OSK в ~/.config/omegonel/mobile.conf
-# (или в окружении): squeekboard | wvkbd. По умолчанию берётся squeekboard,
-# если он установлен, иначе wvkbd-mobintl.
+# Volume Up -> wvkbd: показывается всегда, независимо от фокуса текстового
+# поля. squeekboard при этом остаётся авто-клавиатурой: сам появляется, когда
+# приложение запрашивает ввод (input-method-v2), и сам прячется. На время
+# wvkbd его останавливаем, чтобы две клавиатуры не перекрывались, и поднимаем
+# обратно, когда wvkbd закрыли.
 #
-# squeekboard (Phosh) берёт раскладки из org.gnome.desktop.input-sources;
-# при пустом значении он ничего не показывает ("No system layout present"),
-# поэтому скрипт сам выставляет us+ru.
+# Если нужно наоборот (Volume Up = squeekboard), задайте OSK=squeekboard в
+# ~/.config/omegonel/mobile.conf.
 
 set -eu
 
@@ -17,59 +18,48 @@ if [ -r "$CONF" ]; then
     . "$CONF"
 fi
 
-OSK="${OSK:-}"
-if [ -z "$OSK" ]; then
-    if command -v squeekboard >/dev/null 2>&1; then
-        OSK=squeekboard
-    else
-        OSK=wvkbd
-    fi
-fi
+OSK="${OSK:-wvkbd}"
 
-# Две клавиатуры одновременно не нужны.
-pkill_other() {
-    case "$1" in
-        squeekboard) pkill -x wvkbd-mobintl 2>/dev/null || true ;;
-        wvkbd) pkill -x squeekboard 2>/dev/null || true ;;
+start_squeekboard() {
+    systemctl --user start squeekboard.service 2>/dev/null || true
+}
+
+pad_source() {
+    have="$(gsettings get org.gnome.desktop.input-sources sources 2>/dev/null || true)"
+    case "$have" in
+        ""|"[]"|"@a(ss) []")
+            gsettings set org.gnome.desktop.input-sources sources \
+                "[('xkb','us'),('xkb','ru')]" 2>/dev/null || true
+            ;;
     esac
 }
 
 case "$OSK" in
-    squeekboard)
-        if ! command -v squeekboard >/dev/null 2>&1; then
-            echo "toggle-osk: squeekboard не установлен (pacman -S squeekboard)" >&2
-            exit 1
-        fi
-        have="$(gsettings get org.gnome.desktop.input-sources sources 2>/dev/null || true)"
-        case "$have" in
-            ""|"[]"|"@a(ss) []")
-                gsettings set org.gnome.desktop.input-sources sources \
-                    "[('xkb','us'),('xkb','ru')]" 2>/dev/null || true
-                ;;
-        esac
-        if pgrep -x squeekboard >/dev/null 2>&1; then
-            # Перезапуск заставляет клавиатуру снова показаться (и не «убивает»
-            # её насовсем, как раньше: service поднимет процесс обратно).
-            systemctl --user restart squeekboard.service 2>/dev/null ||
-                { pkill -x squeekboard; exec squeekboard; }
-        else
-            pkill_other squeekboard
-            systemctl --user start squeekboard.service 2>/dev/null || exec squeekboard
-        fi
-        ;;
     wvkbd)
         # Пользовательская сборка из scripts/build-wvkbd-mobile.sh имеет приоритет.
         OSK_BIN="${WVKBD_BIN:-$HOME/.local/bin/wvkbd-mobintl}"
         [ -x "$OSK_BIN" ] || OSK_BIN="wvkbd-mobintl"
         if pgrep -x wvkbd-mobintl >/dev/null 2>&1; then
             pkill -x wvkbd-mobintl
+            start_squeekboard
         else
-            pkill_other wvkbd
-            exec "$OSK_BIN" -L 220 \
+            systemctl --user stop squeekboard.service 2>/dev/null || true
+            "$OSK_BIN" -L 220 \
                 --press 6e6e6e --press-sp ffd60a \
                 --text-press ffffff --text-press-sp 000000 \
-                --no-popup
+                --no-popup &
+            wait $! || true
+            start_squeekboard
         fi
+        ;;
+    squeekboard)
+        if ! command -v squeekboard >/dev/null 2>&1; then
+            echo "toggle-osk: squeekboard не установлен (pacman -S squeekboard)" >&2
+            exit 1
+        fi
+        pad_source
+        pkill -x wvkbd-mobintl 2>/dev/null || true
+        systemctl --user restart squeekboard.service 2>/dev/null || exec squeekboard
         ;;
     *)
         echo "toggle-osk: неизвестная клавиатура OSK=$OSK (ожидается squeekboard или wvkbd)" >&2

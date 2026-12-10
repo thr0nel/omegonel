@@ -1,0 +1,14 @@
+#!/bin/sh
+# Остановить стрим с ПК (Moonlight).
+#
+# Если Moonlight запускался через stream-pc, тот сам вернёт Wi-Fi по выходу.
+# Команда полезна, когда нужно закрыть стрим без клавиатуры/окна.
+
+set -eu
+
+if pgrep -x moonlight >/dev/null 2>&1; then
+    pkill -x moonlight
+    echo "stream-stop: стрим остановлен"
+else
+    echo "stream-stop: Moonlight не запущен"
+fi

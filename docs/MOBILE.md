@@ -71,14 +71,17 @@ Arch Linux ARM + Hyprland 0.57). Мобильная ветка включает�
 * `install.sh` один раз выставляет раскладки:
   `gsettings set org.gnome.desktop.input-sources sources "[('xkb','us'),('xkb','ru')]"`
   (пустой список → клавиатура не рисуется, в логе `No system layout present`);
-* показать/скрыть вручную: **Volume Up** (`~/.local/bin/toggle-osk`);
-* `squeekboard` запускается хуком `hyprland.start`, поэтому клава появляется
-  автоматически, без Volume Up.
+* `squeekboard` живёт как user-сервис `squeekboard.service` (`Restart=always`)
+  и показывается сам, когда приложение запрашивает ввод (input-method-v2);
+* **Volume Up** переключает `wvkbd` — он показывается всегда, не дожидаясь
+  фокуса текстового поля. На время wvkbd squeekboard останавливается, чтобы
+  две клавиатуры не перекрывались, и поднимается обратно при закрытии.
 
-Выбор клавиатуры и откат на wvkbd — в `~/.config/omegonel/mobile.conf`:
+Выбор для Volume Up — в `~/.config/omegonel/mobile.conf`:
 
 ```ini
-OSK=squeekboard   # или OSK=wvkbd
+OSK=wvkbd        # по умолчанию: всегда показывается
+OSK=squeekboard  # Volume Up перезапускает squeekboard (показ — по фокусу)
 ```
 
 ### Запасной вариант: wvkbd + Win
