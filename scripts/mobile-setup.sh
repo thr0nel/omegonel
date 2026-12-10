@@ -95,9 +95,16 @@ pacman -Q seatd >/dev/null 2>&1 || pacman -S --needed --noconfirm seatd
 systemctl enable --now seatd
 usermod -aG seat,input "$USER_NAME" 2>/dev/null || true
 
-# 5b) power button: ignore the wake press, disable charger wake
-install -Dm755 "$REPO_DIR/system/omegonel-power-guard" \
-    /etc/systemd/system-sleep/omegonel-power-guard
+# 5b) Power: KEY_POWER -> suspend, а нажатие, которым телефон разбудили,
+# игнорируется. systemd 262 больше не читает /etc/systemd/system-sleep,
+# поэтому вместо sleep-хука ставим user-сервис powerkey.service
+# (факт сна определяется по расхождению CLOCK_BOOTTIME и CLOCK_MONOTONIC).
+install -d -o "$USER_NAME" -g "$USER_GROUP" \
+    "$HOME_DIR/.config/systemd/user/default.target.wants"
+ln -sf ../powerkey.service \
+    "$HOME_DIR/.config/systemd/user/default.target.wants/powerkey.service"
+chown -h "$USER_NAME:$USER_GROUP" \
+    "$HOME_DIR/.config/systemd/user/default.target.wants/powerkey.service"
 
 # 5c) feedbackd would also handle the alert slider (volume/profile); mask it
 install -d -o "$USER_NAME" -g "$USER_GROUP" "$HOME_DIR/.config/systemd/user"

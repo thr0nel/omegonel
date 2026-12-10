@@ -96,3 +96,16 @@ omegonel wvkbd-build
 
 > Установка бинарника требует `sudo`: запускайте из терминала телефона или
 > через `ssh -t`, чтобы sudo смог спросить пароль.
+
+## Сон и кнопка Power
+
+* короткое нажатие **Power** → `s2idle`-сон; нажатие, которым телефон
+  разбудили, не отправляет его в сон повторно;
+* обработчик — user-сервис `powerkey.service`
+  (`~/.local/bin/powerkey-daemon.py`): читает `/dev/input/event0` (пользователь
+  в группе `input`) и отличает пробуждение по расхождению `CLOCK_BOOTTIME`
+  и `CLOCK_MONOTONIC` — поэтому не зависит от `systemctl suspend`, который
+  возвращается ещё до реального сна;
+* `systemd 262` не читает хуки из `/etc/systemd/system-sleep/`, поэтому
+  старый sleep-хук больше не используется;
+* **SUPER + Tab** — явный сон (`~/.local/bin/power-sleep.sh`).

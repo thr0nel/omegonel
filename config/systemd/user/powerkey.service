@@ -1,0 +1,10 @@
+[Unit]
+Description=Power key handler (KEY_POWER -> suspend, ignore wake press)
+
+[Service]
+ExecStart=%h/.local/bin/powerkey-daemon.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target

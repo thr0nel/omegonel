@@ -278,8 +278,9 @@ hl.bind(mainMod .. " + B", hl.dsp.exec_cmd(browser))
 hl.bind(mainMod .. " + F", hl.dsp.window.fullscreen({ mode = 0 }))
 hl.bind(mainMod .. " + R", hl.dsp.exec_cmd("pgrep -x rofi >/dev/null && pkill -x rofi || " .. menu))
 hl.bind("SUPER + Tab", hl.dsp.exec_cmd(home .. "/.local/bin/power-sleep.sh"))
--- Короткое нажатие Power: настоящий suspend (s2idle)
-hl.bind("XF86PowerOff", hl.dsp.exec_cmd(home .. "/.local/bin/power-sleep.sh"), { locked = true })
+-- Короткое нажатие Power обрабатывает сервис powerkey.service
+-- (~/.local/bin/powerkey-daemon.py): suspend по Power + игнор будительного
+-- нажатия. Привязка Hyprland на XF86PowerOff не срабатывает, поэтому её нет.
 
 -- Меню выхода
 hl.bind(
