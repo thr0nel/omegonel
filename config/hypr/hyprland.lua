@@ -98,9 +98,6 @@ hl.on("hyprland.start", function()
 	-- Экранная клавиатура: по умолчанию — кастомный wvkbd по Volume Up
 	-- (~/.local/bin/toggle-osk). squeekboard автоматически не запускаем,
 	-- иначе он перекроет wvkbd; включается через OSK=squeekboard.
-	-- ПК-хост стриминга: держим виртуальный экран 2340x1080, чтобы Sunshine
-	-- кодировал кадр под экран телефона без чёрных полос.
-	hl.exec_cmd("command -v sunshine >/dev/null && " .. home .. "/.local/bin/stream-host ensure")
 	-- иконки приложений на индикаторах рабочих столов waybar
 	hl.exec_cmd(home .. "/.config/waybar/scripts/workspace_apps.py")
 	-- все панели Quickshell одним процессом: уведомления и история,
