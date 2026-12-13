@@ -1608,9 +1608,11 @@ copy_configs() {
     for f in starship.toml mimeapps.list; do
         copy_file "$f" || rc=1
     done
-    # Только свой user-юнит: --clean не должен удалять чужие файлы в
+    # Только свои user-юниты: --clean не должен удалять чужие файлы в
     # ~/.config/systemd/user.
     copy_file "systemd/user/omegonel-openrgb.service" || rc=1
+    # Drop-in к юниту сессии: OOM-killer внутри сессии не должен её убивать.
+    copy_file "systemd/user/wayland-wm@.service.d/oom.conf" || rc=1
 
     # secret example
     if [[ -f "$REPO_DIR/config/omegonel/secrets.env.example" ]]; then

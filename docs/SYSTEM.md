@@ -184,6 +184,13 @@ SDDM входит в сессию без greeter, а `hyprland.lua`, увиде�
 железе замените имя принтера (`lpstat -p`) или удалите функцию — на работу
 райса она не влияет.
 
+* `pprint файл` — PDF растеризуется в PNG (600 dpi), офисные форматы
+  (`docx`, `odt`, `xlsx`, `pptx`, …) сначала конвертируются в PDF через
+  `soffice` (LibreOffice);
+* `pprint clear` — прочистка печатающей головки через родной бэкенд Canon
+  из `~/.local/share/pprint` (`cmdtocanonij3`, `cnijlgmon3-debug`, PPD,
+  `lib/`). Без этого набора команда просто сообщает, чего не хватает.
+
 ## RGB и подсветка
 
 * `OpenRGB` — опционально (`--with-rgb`).
