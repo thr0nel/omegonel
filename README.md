@@ -482,7 +482,6 @@ devicetheming on|off|status|restore   # подсветка платы/кулер
 omegonel/
 ├── install.sh              # меню + общий прогресс-бар, лог в /tmp
 ├── thronel/new.txt         # ASCII-логотип установщика
-├── bin/omegonel            # удобная команда
 ├── config/                 # копия ~/.config (только нужные каталоги)
 ├── home/.zshrc             # zsh без секретов
 ├── local/bin/              # ВСЕ кастомные команды
