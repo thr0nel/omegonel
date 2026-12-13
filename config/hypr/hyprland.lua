@@ -532,6 +532,20 @@ hl.window_rule({
 	opacity = 0.65,
 })
 
+-- PiP-окно трансляции/демонстрации экрана из Discord (Vesktop).
+-- Открывается кнопкой «вынести стрим»: держим его поверх всех окон
+-- и на всех рабочих столах, 16:9 в правом нижнем углу.
+hl.window_rule({
+	name = "vesktop-stream-popout",
+	match = { class = "^(vesktop)$", initial_title = "^(Discord Popout)$" },
+	float = true,
+	pin = true,
+	size = { 480, 270 },
+	move = { "monitor_w-window_w-20", "monitor_h-window_h-20" },
+	keep_aspect_ratio = true,
+	no_blur = true,
+})
+
 -- ----------------------------------------------------------------------------
 -- 11. СЕССИЯ
 -- ----------------------------------------------------------------------------
