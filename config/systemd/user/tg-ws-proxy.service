@@ -1,0 +1,13 @@
+[Unit]
+Description=Telegram WS proxy (MTProto over WebSocket)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/home/kupfer/.local/bin/tg-ws-proxy
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

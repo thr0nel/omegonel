@@ -91,13 +91,17 @@ hl.on("hyprland.start", function()
 		hl.exec_cmd("sleep 1; exec hyprlock --immediate-render")
 	end
 	hl.exec_cmd("waybar")
+	-- GNOME Calls в фоновом режиме (демон для входящих звонков, без окна)
+	hl.exec_cmd("flatpak run org.gnome.Calls --gapplication-service")
 	-- OnePlus Alert Slider: позиции 0/1/2 -> рабочие столы 1/2/3
 	if is_mobile then
 		hl.exec_cmd(home .. "/.local/bin/alert-slider.py")
 	end
-	-- Экранная клавиатура: по умолчанию — кастомный wvkbd по Volume Up
-	-- (~/.local/bin/toggle-osk). squeekboard автоматически не запускаем,
-	-- иначе он перекроет wvkbd; включается через OSK=squeekboard.
+	-- Экранная клавиатура: squeekboard сама показывается при фокусе поля ввода
+	-- (input-method-v2) и прячется, когда оно теряет фокус. wvkbd запускается
+	-- вручную по Volume Up как запасной вариант (см. ~/.local/bin/toggle-osk).
+	-- Экранная клавиатура: по умолчанию кастомный wvkbd по Volume Up.
+	-- squeekboard автоматически не запускаем; включается через OSK=squeekboard.
 	-- иконки приложений на индикаторах рабочих столов waybar
 	hl.exec_cmd(home .. "/.config/waybar/scripts/workspace_apps.py")
 	-- все панели Quickshell одним процессом: уведомления и история,
@@ -110,9 +114,6 @@ hl.on("hyprland.start", function()
 	hl.exec_cmd("command -v awww-daemon >/dev/null && awww-daemon")
 	-- восстановить последние обои (включая MP4 через mpvpaper) после входа
 	hl.exec_cmd("sleep 2; bash " .. home .. "/.config/quickshell/hyprquickpaper/restore.sh")
-	-- прокси в фоне: запускаем только если секрет уже заполнен,
-	-- иначе не показываем уведомление при каждом входе
-	hl.exec_cmd("sh -c 'grep -qE \"^TG_WS_PROXY_SECRET=.+\" \"$HOME/.config/omegonel/secrets.env\" 2>/dev/null && exec \"$HOME/.local/bin/tg-ws-proxy\"'")
 	-- сохранение сессии: watcher + вопрос о восстановлении окон
 	hl.exec_cmd(home .. "/.local/bin/hypr-session start")
 	-- подсветка комплектующих (OpenRGB); безопасно пропускается, если нет openrgb
@@ -141,12 +142,8 @@ hl.env("XCURSOR_SIZE", "24")
 hl.env("QT_QPA_PLATFORM", "wayland")
 hl.env("QT_QPA_PLATFORMTHEME", "qt5ct")
 hl.env("MOZ_ENABLE_WAYLAND", "1")
--- На телефоне логин-шелл в /etc/passwd остаётся bash (иначе не сработает
--- автостарт Hyprland из .bash_profile), поэтому zsh сообщаем окружением:
--- его видят терминалы и все программы, запускающие оболочку.
-if is_mobile then
-	hl.env("SHELL", "/usr/bin/zsh")
-end
+-- Логин-шелл в /etc/passwd всё ещё bash; терминалы и приложения должны видеть zsh
+hl.env("SHELL", "/usr/bin/zsh")
 
 -- ----------------------------------------------------------------------------
 -- 5. ВВОД (клавиатура, мышь, тачпад)
@@ -281,9 +278,8 @@ hl.bind(mainMod .. " + B", hl.dsp.exec_cmd(browser))
 hl.bind(mainMod .. " + F", hl.dsp.window.fullscreen({ mode = 0 }))
 hl.bind(mainMod .. " + R", hl.dsp.exec_cmd("pgrep -x rofi >/dev/null && pkill -x rofi || " .. menu))
 hl.bind("SUPER + Tab", hl.dsp.exec_cmd(home .. "/.local/bin/power-sleep.sh"))
--- Короткое нажатие Power обрабатывает сервис powerkey.service
--- (~/.local/bin/powerkey-daemon.py): suspend по Power + игнор будительного
--- нажатия. Привязка Hyprland на XF86PowerOff не срабатывает, поэтому её нет.
+-- Короткое нажатие Power обрабатывает сервис powerkey.service (см. ~/.local/bin/powerkey-daemon.py):
+-- suspend по Power + игнор будительного нажатия. Привязка XF86PowerOff тут не срабатывает.
 
 -- Меню выхода
 hl.bind(
@@ -532,18 +528,13 @@ hl.window_rule({
 	opacity = 0.65,
 })
 
--- PiP-окно трансляции/демонстрации экрана из Discord (Vesktop).
--- Открывается кнопкой «вынести стрим»: держим его поверх всех окон
--- и на всех рабочих столах, 16:9 в правом нижнем углу.
+-- GNOME Calls: вертикальное (портретное) окно по центру экрана
 hl.window_rule({
-	name = "vesktop-stream-popout",
-	match = { class = "^(vesktop)$", initial_title = "^(Discord Popout)$" },
+	name = "calls-portrait",
+	match = { class = "^(org\\.gnome\\.Calls)$" },
 	float = true,
-	pin = true,
-	size = { 480, 270 },
-	move = { "monitor_w-window_w-20", "monitor_h-window_h-20" },
-	keep_aspect_ratio = true,
-	no_blur = true,
+	center = true,
+	size = "420 680",
 })
 
 -- ----------------------------------------------------------------------------
@@ -567,7 +558,7 @@ end
 
 hl.animation({ leaf = "specialWorkspace", enabled = true, speed = 4, bezier = "default", style = "slidevert" })
 
--- Moonlight: стрим с ПК раскрывается на весь экран телефона
+-- Moonlight: полноэкранный стрим с ПК
 hl.window_rule({
 	name = "moonlight-fullscreen",
 	match = { class = "^com\\.moonlight_stream\\.Moonlight$" },

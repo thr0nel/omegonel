@@ -1,0 +1,2 @@
+#!/usr/bin/env bash
+exec "$HOME/.local/share/tg-ws-proxy/venv/bin/python" "$HOME/.local/share/tg-ws-proxy/proxy/tg_ws_proxy.py" "$@"

@@ -8,7 +8,7 @@
 // Действия:
 //   ~/.config/waybar/scripts/network_action.sh <action> [пароль]
 //   ~/.config/waybar/scripts/audio_action.sh <sink>
-// Яркость: monbright get / monbright set <0–100>
+// Яркость: ~/.local/bin/monbright get / ~/.local/bin/monbright set <0–100>
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
@@ -264,7 +264,7 @@ PanelWindow {
         let level = Math.max(0, Math.min(100, Math.round(value)))
         root.brightness = level
         root.brightnessBusy = true
-        brightSet.command = ["bash", "-lc", "exec monbright set " + level]
+        brightSet.command = ["bash", "-lc", "exec /home/thronel/.local/bin/monbright set " + level]
         brightSet.running = true
     }
 
@@ -394,7 +394,7 @@ PanelWindow {
     Process {
         id: brightGet
 
-        command: ["bash", "-lc", "exec monbright get"]
+        command: ["bash", "-lc", "exec /home/thronel/.local/bin/monbright get"]
 
         stdout: StdioCollector {
             onStreamFinished: {

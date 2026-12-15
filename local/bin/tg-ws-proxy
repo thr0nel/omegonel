@@ -16,13 +16,23 @@ if [[ -f "$SECRETS" ]]; then
     TG_WS_PROXY_PORT="$(sed -nE 's/^TG_WS_PROXY_PORT=(.*)$/\1/p' "$SECRETS" | tail -n1)"
 fi
 
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CLI=""
 if command -v tg-ws-proxy-cli >/dev/null 2>&1; then
+    CLI="$(command -v tg-ws-proxy-cli)"
+elif [[ -x "$SELF_DIR/tg-ws-proxy-cli" ]]; then
+    CLI="$SELF_DIR/tg-ws-proxy-cli"
+fi
+if [[ -n "$CLI" ]]; then
     if [[ -z "${TG_WS_PROXY_SECRET:-}" ]]; then
         notify-send -a tg-ws-proxy "tg-ws-proxy" "Не задан TG_WS_PROXY_SECRET в $SECRETS" 2>/dev/null || true
         printf 'tg-ws-proxy: TG_WS_PROXY_SECRET не задан (%s)\n' "$SECRETS" >&2
         exit 1
     fi
-    exec tg-ws-proxy-cli --port "${TG_WS_PROXY_PORT:-8888}" --secret "$TG_WS_PROXY_SECRET"
+    if ss -tln 2>/dev/null | grep -q ":${TG_WS_PROXY_PORT:-8888} "; then
+        exit 0
+    fi
+    exec "$CLI" --port "${TG_WS_PROXY_PORT:-8888}" --secret "$TG_WS_PROXY_SECRET"
 fi
 
 # ВАЖНО: не вызывать `tg-ws-proxy` через PATH — этот файл сам так называется

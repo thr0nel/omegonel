@@ -1,0 +1,118 @@
+#!/bin/bash
+# Fallback auto-switch of the PipeWire sound card profile on calls.
+# Listens to ModemManager Call.StateChanged on the system bus:
+#   any non-terminated call (states 0..6: unknown/dialing/ringing/active/held/waiting)
+#       -> card profile "Voice Call"
+#   all calls terminated (state 7)
+#       -> card profile "HiFi"
+# Idempotent: only calls pactl when the active profile actually differs.
+
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/1000}"
+
+CARD="alsa_card.platform-sound"
+CALL_PROFILE="Voice Call"
+IDLE_PROFILE="HiFi"
+IFACE="org.freedesktop.ModemManager1.Call"
+
+log() {
+	printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"
+}
+
+current_profile() {
+	pactl list cards 2>/dev/null | awk -v card="$CARD" '
+		$1 == "Name:" && $2 == card { in_card = 1 }
+		in_card && /Active Profile:/ {
+			sub(/^.*Active Profile:[[:space:]]*/, "")
+			print
+			exit
+		}
+	'
+}
+
+set_profile() {
+	local want="$1" cur
+	cur="$(current_profile)"
+	if [ "$cur" = "$want" ]; then
+		log "profile already '$want' (no change)"
+		return 0
+	fi
+	log "switching card profile '${cur:-unknown}' -> '$want'"
+	if pactl set-card-profile "$CARD" "$want"; then
+		log "card profile set to '$want'"
+	else
+		log "ERROR: pactl set-card-profile '$CARD' '$want' failed"
+	fi
+}
+
+
+# Принудительно применяем маршрут earpiece (разговорный динамик) и глушим
+# маршруты основного динамика. Делается после переключения на профиль
+# "Voice Call" (в т.ч. если профиль уже был Voice Call и UCM не применился).
+enforce_earpiece_route() {
+	local entry ctl val
+	local -a entries=(
+		"SLIM RX0 MUX|AIF1_PB"
+		"RX INT0 DEM MUX|CLSH_DSM_OUT"
+		"RX INT0_1 MIX1 INP0|RX0"
+		"SLIMBUS_0_RX Voice Mixer VoiceMMode1|on"
+		"SLIMBUS_0_RX Audio Mixer MultiMedia1|on"
+		"VoiceMMode1 Capture Mixer SLIMBUS_0_TX|on"
+		"AIF1_CAP Mixer SLIM TX7|on"
+		"CDC_IF TX7 MUX|DEC7"
+		"AMIC4_5 SEL|AMIC4"
+		"ADC MUX7|AMIC"
+		"AMIC MUX7|ADC4"
+		"QUAT_MI2S_RX Voice Mixer VoiceMMode1|off"
+		"SLIMBUS_1_RX Voice Mixer VoiceMMode1|off"
+		"QUAT_MI2S_RX Audio Mixer MultiMedia3|off"
+		"SLIMBUS_0_RX Audio Mixer MultiMedia3|off"
+	)
+	for entry in "${entries[@]}"; do
+		ctl="${entry%%|*}"
+		val="${entry#*|}"
+		if ! amixer -c0 -q cset name="$ctl" "$val" >/dev/null 2>&1; then
+			log "WARNING: amixer cset failed: $ctl -> $val"
+		fi
+	done
+	log "earpiece route enforced (SLIM RX0/AIF1_PB -> RX0)"
+}
+
+declare -A active_calls=()
+
+apply_calls_state() {
+	if [ "${#active_calls[@]}" -gt 0 ]; then
+		set_profile "$CALL_PROFILE"
+		enforce_earpiece_route
+	else
+		set_profile "$IDLE_PROFILE"
+	fi
+}
+
+log "starting call profile monitor (initial profile: $(current_profile))"
+
+stdbuf -oL -eL dbus-monitor --system \
+	"type='signal',interface='$IFACE',member='StateChanged'" |
+	while IFS= read -r line; do
+		if [[ "$line" == *"member=StateChanged"* ]]; then
+			path="${line#*path=}"
+			path="${path%%;*}"
+			vals=()
+			continue
+		fi
+		if [ -n "${path:-}" ] && [[ "$line" =~ ^[[:space:]]*int32[[:space:]]+(-?[0-9]+)[[:space:]]*$ ]]; then
+			vals+=("${BASH_REMATCH[1]}")
+			if [ "${#vals[@]}" -ge 2 ]; then
+				old="${vals[0]}"
+				new="${vals[1]}"
+				log "StateChanged path=$path old=$old new=$new"
+				if [ "$new" -eq 7 ]; then
+					unset 'active_calls[$path]'
+				else
+					active_calls["$path"]=1
+				fi
+				apply_calls_state
+				path=""
+				vals=()
+			fi
+		fi
+	done
