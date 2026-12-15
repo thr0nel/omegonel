@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# dialer — GNOME Calls вложенно в Weston, повёрнутом на 90° (портрет на весь экран).
+# Повторный запуск закрывает звонилку и возвращает фоновый демон входящих.
+#
+# Схема: GNOME Calls — GApplication с уникальным именем org.gnome.Calls в
+# session D-Bus, поэтому фоновый демон (--gapplication-service) и окно внутри
+# Weston не могут существовать одновременно. На время работы звонилки демон
+# останавливается (flatpak kill), а после закрытия — снова поднимается.
+set -u
+
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}"
+if [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+	HYPRLAND_INSTANCE_SIGNATURE=$(ls -1 "$XDG_RUNTIME_DIR/hypr/" 2>/dev/null | head -1)
+	export HYPRLAND_INSTANCE_SIGNATURE
+fi
+
+CACHE="$HOME/.cache/dialer"
+PIDFILE="$CACHE/weston.pid"
+SOCK="wayland-calls"
+SOCKPATH="$XDG_RUNTIME_DIR/$SOCK"
+CONFIG="$HOME/.config/weston/calls.ini"
+LOG="$CACHE/weston.log"
+OUT="$CACHE/calls.log"
+SELF=$(readlink -f "$0")
+
+mkdir -p "$CACHE"
+
+if [ "${1:-}" = "--run" ]; then
+	echo $$ > "$PIDFILE"
+	WESTON_PID=""
+	CLEANED=0
+	cleanup() {
+		[ "$CLEANED" = 1 ] && return 0
+		CLEANED=1
+		if [ -n "$WESTON_PID" ] && kill -0 "$WESTON_PID" 2>/dev/null; then
+			kill -TERM "$WESTON_PID" 2>/dev/null
+			wait "$WESTON_PID" 2>/dev/null
+		fi
+		flatpak kill org.gnome.Calls >/dev/null 2>&1 || true
+		for _ in $(seq 1 30); do
+			pgrep -x gnome-calls >/dev/null 2>&1 || break
+			sleep 0.1
+		done
+		pkill -9 -x gnome-calls >/dev/null 2>&1 || true
+		rm -f "$SOCKPATH" "$SOCKPATH.lock"
+		# Поднять обратно фоновый демон входящих
+		sleep 0.5
+		setsid flatpak run org.gnome.Calls --gapplication-service >/dev/null 2>&1 < /dev/null &
+		rm -f "$PIDFILE"
+	}
+	trap 'cleanup; exit 0' TERM INT
+	trap cleanup EXIT
+
+	# Освободить уникальное имя org.gnome.Calls у внешнего демона/окна
+	flatpak kill org.gnome.Calls >/dev/null 2>&1 || true
+	for _ in $(seq 1 30); do
+		pgrep -x gnome-calls >/dev/null 2>&1 || break
+		sleep 0.1
+	done
+	pkill -9 -x gnome-calls >/dev/null 2>&1 || true
+	rm -f "$SOCKPATH" "$SOCKPATH.lock"
+
+	# Вложенный Weston: окно 1560x720, kiosk-shell, внутри Calls fullscreen.
+	# calls.ini задаёт transform=rotate-90 для вывода wayland0 (портрет 720x1560).
+	# Без --fullscreen: он принудительно сбрасывает transform в normal.
+	weston --backend=wayland --width=1560 --height=720 --shell=kiosk \
+		--config="$CONFIG" --log="$LOG" -S "$SOCK" \
+		-- flatpak run org.gnome.Calls > "$OUT" 2>&1 &
+	WESTON_PID=$!
+	wait "$WESTON_PID" 2>/dev/null
+	WESTON_PID=""
+	exit 0
+fi
+
+# Toggle: если уже запущено — закрыть
+if [ -f "$PIDFILE" ]; then
+	pid=$(cat "$PIDFILE" 2>/dev/null || true)
+	if [ -n "${pid:-}" ] && kill -0 "$pid" 2>/dev/null; then
+		kill -TERM "$pid" 2>/dev/null || true
+		exit 0
+	fi
+	rm -f "$PIDFILE"
+fi
+
+# Если остался висящий weston от прошлого запуска — прибрать
+if pgrep -f "weston .*--socket=$SOCK|weston .*-S $SOCK" >/dev/null 2>&1; then
+	pkill -TERM -f "weston .*--socket=$SOCK|weston .*-S $SOCK" 2>/dev/null || true
+	sleep 0.5
+fi
+
+setsid "$SELF" --run >/dev/null 2>&1 < /dev/null &
+disown 2>/dev/null || true
+exit 0

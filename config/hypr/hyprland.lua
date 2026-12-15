@@ -386,6 +386,8 @@ end)
 
 -- Музыка: Mod + M — свернуть/развернуть специальный стол music
 hl.bind(mainMod .. " + M", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hypr/scripts/toggle_music.sh"))
+-- Звонилка в портретной ориентации (вложенный Weston + GNOME Calls), toggle
+hl.bind(mainMod .. " + D", hl.dsp.exec_cmd(home .. "/.local/bin/dialer"))
 
 -- Музыка: Mod + S — субтитры текущего трека (LRCLIB; если текста нет —
 -- live-распознавание слов).
@@ -528,13 +530,12 @@ hl.window_rule({
 	opacity = 0.65,
 })
 
--- GNOME Calls: вертикальное (портретное) окно по центру экрана
+-- GNOME Calls в портрете: вложенный Weston (окно "Weston Compositor") — на весь экран.
+-- Звонилка внутри повёрнута на 90° (см. ~/.config/weston/calls.ini и ~/.local/bin/dialer).
 hl.window_rule({
-	name = "calls-portrait",
-	match = { class = "^(org\\.gnome\\.Calls)$" },
-	float = true,
-	center = true,
-	size = "420 680",
+	name = "calls-weston-fullscreen",
+	match = { title = "^(Weston Compositor.*)$" },
+	fullscreen = true,
 })
 
 -- ----------------------------------------------------------------------------
