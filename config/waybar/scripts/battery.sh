@@ -53,8 +53,18 @@ for b in "${bats[@]}"; do
     name="$(basename "$b")"
     cap="$(cat "$b/capacity" 2>/dev/null || echo 0)"
     [[ "$cap" =~ ^[0-9]+$ ]] || cap=0
-    # Мобильные драйверы могут отдавать ёмкость в 0..1000/10000/100000.
-    while (( cap > 100 )); do cap=$((cap / 10)); done
+    # capacity в sysfs всегда 0..100. Значения вне диапазона (напр. 65535 = 0xFFFF
+    # от битого bq27411) — мусор драйвера, не тысячные доли.
+    if (( cap > 100 )); then
+        # fallback: считать из charge_now/charge_full, иначе 0
+        now="$(cat "$b/charge_now" 2>/dev/null || echo 0)"
+        full="$(cat "$b/charge_full" 2>/dev/null || echo 0)"
+        if [[ "$now" =~ ^[0-9]+$ && "$full" =~ ^[0-9]+$ ]] && (( full > 0 )); then
+            cap=$(( now * 100 / full ))
+        else
+            cap=0
+        fi
+    fi
     (( cap > 100 )) && cap=100
     (( cap < 0 )) && cap=0
     status="$(cat "$b/status" 2>/dev/null || echo Unknown)"
@@ -99,24 +109,25 @@ fi
 (( percent > 100 )) && percent=100
 (( percent < 0 )) && percent=0
 
+# Активная зарядка: смотрим реальный входной ток USB-зарядника, потому что
+# статус bq27411 на этом устройстве недостоверен (Full при ~48%).
+charging=0
+for p in /sys/class/power_supply/*; do
+    [[ "$(cat "$p/type" 2>/dev/null)" == "USB" ]] || continue
+    [[ "$(cat "$p/online" 2>/dev/null)" == "1" ]] || continue
+    cur="$(cat "$p/current_now" 2>/dev/null || echo 0)"
+    [[ "$cur" =~ ^[0-9]+$ ]] || cur=0
+    (( cur >= 100000 )) && charging=1
+done
+
 if (( charging )); then
-    icon="󰂄"
+    icon="󰂅"
     class="charging"
 elif (( full )); then
-    icon="󰂅"
+    icon="󰁹"
     class="full"
 else
-    if   (( percent >= 95 )); then icon="󰁹"
-    elif (( percent >= 85 )); then icon="󰂂"
-    elif (( percent >= 75 )); then icon="󰂁"
-    elif (( percent >= 65 )); then icon="󰂀"
-    elif (( percent >= 55 )); then icon="󰁿"
-    elif (( percent >= 45 )); then icon="󰁾"
-    elif (( percent >= 35 )); then icon="󰁽"
-    elif (( percent >= 25 )); then icon="󰁼"
-    elif (( percent >= 15 )); then icon="󰁻"
-    else                            icon="󰁺"
-    fi
+    icon="󰁹"
     if (( percent <= 15 )); then class="low"; else class="battery"; fi
 fi
 

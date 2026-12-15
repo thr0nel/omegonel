@@ -66,7 +66,6 @@
         { "type": "wm",           "keyColor": "#e0e0e0", "outputColor": "#dbdbdb" },
         { "type": "shell",        "keyColor": "#e0e0e0",   "outputColor": "#dbdbdb" },
         { "type": "terminal",     "keyColor": "#e0e0e0", "outputColor": "#dbdbdb" },
-        { "type": "terminalfont", "keyColor": "#e0e0e0",   "outputColor": "#dbdbdb" },
         { "type": "packages",     "keyColor": "#e0e0e0", "outputColor": "#dbdbdb", "combined": true },
         { "type": "uptime",       "keyColor": "#e0e0e0",   "outputColor": "#dbdbdb" },
         {

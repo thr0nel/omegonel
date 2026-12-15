@@ -63,7 +63,6 @@
         { "type": "wm",           "keyColor": "@secondary", "outputColor": "@foreground" },
         { "type": "shell",        "keyColor": "@primary",   "outputColor": "@foreground" },
         { "type": "terminal",     "keyColor": "@secondary", "outputColor": "@foreground" },
-        { "type": "terminalfont", "keyColor": "@primary",   "outputColor": "@foreground" },
         { "type": "packages",     "keyColor": "@secondary", "outputColor": "@foreground", "combined": true },
         { "type": "uptime",       "keyColor": "@primary",   "outputColor": "@foreground" },
         {

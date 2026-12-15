@@ -12,6 +12,7 @@
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
+import Quickshell.Bluetooth
 import QtQuick
 
 PanelWindow {
@@ -42,22 +43,69 @@ PanelWindow {
     property var pending: null
     property string password: ""
     property bool busy: false
+    property var modem: ({
+        "present": false,
+        "enabled": false,
+        "connected": false,
+        "signal": null,
+        "operator": "",
+        "tech": "",
+        "status": "Модем не найден"
+    })
+    property bool modemBusy: false
 
-    readonly property int cardWidth: 350
-    readonly property int rowStep: 40
+    // Карточка центра управления — 75% экрана по ширине и высоте, по центру.
+    readonly property int cardPad: 24
+    readonly property int cardWidth: Math.round(root.width * 0.75)
+    readonly property int cardHeight: Math.round(root.height * 0.75)
+    readonly property int rowStep: 44
     readonly property int netMaxRows: 4
+    readonly property int colGap: 24
+    readonly property int colWidth: Math.floor((root.cardWidth - root.cardPad * 2 - root.colGap) / 2)
+    readonly property int contentTop: 104
+    readonly property int audioTop: root.contentTop + root.rowStep * root.netMaxRows + 14
+    readonly property int audioListTop: root.audioTop + 50
+    readonly property int rightX: root.cardPad + root.colWidth + root.colGap
+    readonly property int powerTop: root.cardHeight - root.cardPad - 124
+    readonly property int bluetoothTop: root.contentTop + 110
+    // Правая колонка ниже яркости поделена на две половины:
+    // слева Bluetooth, справа Мобильные данные (второй тумблер в той же строке).
+    readonly property int halfWidth: Math.floor((root.colWidth - 20) / 2)
+    readonly property int modemX: root.rightX + root.halfWidth + 20
+    readonly property int modemTop: root.bluetoothTop
+    readonly property var btAdapter: Bluetooth.defaultAdapter
+    readonly property var btConnectedNames: {
+        if (!root.btAdapter || !root.btAdapter.enabled)
+            return []
+        const vals = root.btAdapter.devices ? root.btAdapter.devices.values : []
+        const out = []
+        for (let i = 0; i < vals.length; i++) {
+            if (vals[i].connected)
+                out.push(vals[i].name || vals[i].deviceName || vals[i].address)
+        }
+        return out
+    }
+    readonly property var btDevices: {
+        if (!root.btAdapter)
+            return []
+        const vals = root.btAdapter.devices ? root.btAdapter.devices.values : []
+        const out = []
+        for (let i = 0; i < vals.length; i++) {
+            if (vals[i].bonded || vals[i].paired || vals[i].connected)
+                out.push(vals[i])
+        }
+        out.sort(function(a, b) {
+            return (b.connected ? 1 : 0) - (a.connected ? 1 : 0)
+        })
+        return out.slice(0, 2)
+    }
     readonly property var items: root.payload && root.payload.items ? root.payload.items : []
     readonly property var audioItems: root.audioPayload && root.audioPayload.items ? root.audioPayload.items : []
     readonly property int netHeight: Math.min(Math.max(root.items.length, 1), root.netMaxRows) * root.rowStep
-    readonly property int netBlockHeight: root.pending ? 118 : root.netHeight
-    readonly property int brightnessTop: 70 + root.netBlockHeight + 10
-    readonly property int audioTop: root.brightnessTop + 62
-    readonly property int audioListTop: root.audioTop + 40
+    readonly property int netBlockHeight: root.rowStep * root.netMaxRows
     readonly property int audioListHeight: root.devicesOpen
-        ? Math.min(Math.max(root.audioItems.length, 1), 4) * 34
+        ? Math.min(Math.max(root.audioItems.length, 1), 4) * 38 - 2
         : 0
-    readonly property int powerTop: root.audioListTop + root.audioListHeight + 8
-    readonly property int cardHeight: root.powerTop + 58
 
     readonly property var currentSink: {
         for (let i = 0; i < root.audioItems.length; i++) {
@@ -101,6 +149,37 @@ PanelWindow {
             itemsProc.running = true
         if (!audioProc.running)
             audioProc.running = true
+        root.refreshModem()
+    }
+
+    function refreshModem() {
+        if (!modemStatusProc.running)
+            modemStatusProc.running = true
+    }
+
+    function toggleModem() {
+        if (root.modemBusy || !root.modem || root.modem.present !== true)
+            return
+        const wantOn = root.modem.enabled !== true
+        root.modemBusy = true
+        modemActionProc.command = [
+            "/home/thronel/.config/waybar/scripts/modem.sh",
+            wantOn ? "on" : "off"
+        ]
+        modemActionProc.running = true
+    }
+
+    function modemIcon() {
+        if (!root.modem || root.modem.present !== true || root.modem.enabled !== true)
+            return "󰞃"
+        const t = (root.modem.tech || "").toUpperCase()
+        if (t === "LTE")
+            return "󰜔"
+        if (t === "3G")
+            return "󰜓"
+        if (t === "2G")
+            return "󰜒"
+        return "󰢾"
     }
 
     function refreshBrightness() {
@@ -213,6 +292,15 @@ PanelWindow {
             root.close()
         }
 
+        function toggleBluetooth(): void {
+            if (root.btAdapter)
+                root.btAdapter.enabled = !root.btAdapter.enabled
+        }
+
+        function toggleModem(): void {
+            root.toggleModem()
+        }
+
         function refresh(): void {
             root.refresh()
         }
@@ -273,6 +361,35 @@ PanelWindow {
             }
         }
     }
+
+    Process {
+        id: modemStatusProc
+
+        command: ["/home/thronel/.config/waybar/scripts/modem.sh", "status"]
+
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    root.modem = JSON.parse(this.text)
+                } catch (e) {
+                }
+            }
+        }
+    }
+
+    Process {
+        id: modemActionProc
+
+        onRunningChanged: {
+            if (running)
+                return
+            root.modemBusy = false
+            if (root.showing)
+                root.refreshModem()
+        }
+    }
+
+    Component.onCompleted: root.refreshModem()
 
     Process {
         id: brightGet
@@ -346,30 +463,23 @@ PanelWindow {
     Rectangle {
         id: card
 
-        x: root.width - width - 52
-        y: root.showing ? 38 : 26
+        x: (root.width - width) / 2
+        y: (root.height - height) / 2
         width: root.cardWidth
         height: root.cardHeight
-        radius: 18
+        radius: 24
         color: "#121820"
         border.width: 1
         border.color: "#1fffffff"
 
         opacity: root.showing ? 1 : 0
         scale: root.showing ? 1 : 0.94
-        transformOrigin: Item.TopLeft
+        transformOrigin: Item.Center
         enabled: root.showing
 
         Behavior on opacity {
             NumberAnimation {
                 duration: 150
-                easing.type: Easing.OutCubic
-            }
-        }
-
-        Behavior on y {
-            NumberAnimation {
-                duration: 220
                 easing.type: Easing.OutCubic
             }
         }
@@ -388,31 +498,31 @@ PanelWindow {
         }
 
         Text {
-            x: 18
-            y: 14
+            x: root.cardPad + 4
+            y: 18
             text: "Управление"
             color: "#ffffff"
-            font.pixelSize: 15
+            font.pixelSize: 24
             font.bold: true
         }
 
         Text {
-            x: 18
-            y: 37
-            width: card.width - 92
+            x: root.cardPad + 4
+            y: 52
+            width: card.width - root.cardPad * 2 - 100
             text: root.payload && root.payload.status ? root.payload.status : ""
             elide: Text.ElideRight
             color: "#80ffffff"
-            font.pixelSize: 10
+            font.pixelSize: 13
         }
 
         // Обновить
         Rectangle {
-            x: card.width - 72
-            y: 10
-            width: 28
-            height: 28
-            radius: 14
+            x: card.width - 100
+            y: 18
+            width: 38
+            height: 38
+            radius: 19
             color: refreshMouse.containsMouse ? "#14ffffff" : "transparent"
 
             Behavior on color {
@@ -424,7 +534,7 @@ PanelWindow {
                 text: "\uF021"
                 color: "#80ffffff"
                 font.family: "JetBrainsMono Nerd Font"
-                font.pixelSize: 15
+                font.pixelSize: 20
             }
 
             MouseArea {
@@ -439,11 +549,11 @@ PanelWindow {
 
         // Закрыть
         Rectangle {
-            x: card.width - 40
-            y: 10
-            width: 28
-            height: 28
-            radius: 14
+            x: card.width - 54
+            y: 18
+            width: 38
+            height: 38
+            radius: 19
             color: closeMouse.containsMouse ? "#14ffffff" : "transparent"
 
             Behavior on color {
@@ -455,7 +565,7 @@ PanelWindow {
                 anchors.verticalCenterOffset: -1
                 text: "×"
                 color: "#80ffffff"
-                font.pixelSize: 19
+                font.pixelSize: 26
             }
 
             MouseArea {
@@ -469,22 +579,22 @@ PanelWindow {
         }
 
         Rectangle {
-            x: 18
-            y: 58
-            width: card.width - 36
+            x: root.cardPad
+            y: 88
+            width: card.width - root.cardPad * 2
             height: 1
             color: "#14ffffff"
         }
 
         // ------------------------------------------------------------------
-        // Сеть
+        // Сеть (левая колонка)
         // ------------------------------------------------------------------
         ListView {
             id: list
 
-            x: 12
-            y: 70
-            width: card.width - 24
+            x: root.cardPad
+            y: root.contentTop
+            width: root.colWidth
             height: root.netHeight
             spacing: 2
             clip: true
@@ -498,8 +608,8 @@ PanelWindow {
                 required property var modelData
 
                 width: ListView.view.width
-                height: 38
-                radius: 10
+                height: root.rowStep - 2
+                radius: 12
                 color: rowMouse.containsMouse ? "#14ffffff" : "transparent"
 
                 Behavior on color {
@@ -507,24 +617,24 @@ PanelWindow {
                 }
 
                 Text {
-                    x: 12
+                    x: 14
                     anchors.verticalCenter: parent.verticalCenter
                     text: row.modelData.icon || ""
                     color: root.iconColor(row.modelData)
                     font.family: "JetBrainsMono Nerd Font"
-                    font.pixelSize: 15
+                    font.pixelSize: 20
                 }
 
                 Text {
-                    x: 38
+                    x: 48
                     anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - 38 - rowSub.width - 26
+                    width: parent.width - 48 - rowSub.width - 30
                     text: row.modelData.label || ""
                     elide: Text.ElideRight
                     color: row.modelData.kind === "wifi" && row.modelData.in_use
                         ? "#7be9ca"
                         : "#ffffff"
-                    font.pixelSize: 12
+                    font.pixelSize: 16
                     font.bold: row.modelData.kind === "connection"
                 }
 
@@ -532,12 +642,12 @@ PanelWindow {
                     id: rowSub
 
                     anchors.right: parent.right
-                    anchors.rightMargin: 12
+                    anchors.rightMargin: 14
                     anchors.verticalCenter: parent.verticalCenter
                     text: row.modelData.sub || ""
                     color: "#80ffffff"
                     font.family: "JetBrainsMono Nerd Font"
-                    font.pixelSize: 10
+                    font.pixelSize: 13
                 }
 
                 MouseArea {
@@ -556,29 +666,29 @@ PanelWindow {
         // Ввод пароля для защищённой сети
         // ------------------------------------------------------------------
         Item {
-            x: 0
-            y: 70
-            width: card.width
-            height: 118
+            x: root.cardPad
+            y: root.contentTop
+            width: root.colWidth
+            height: root.netBlockHeight
             visible: root.pending !== null
 
             Text {
-                x: 18
+                x: 0
                 y: 0
-                width: card.width - 36
+                width: root.colWidth
                 elide: Text.ElideRight
                 text: "Пароль для «" + (root.pending ? root.pending.label : "") + "»"
                 color: "#ffffff"
-                font.pixelSize: 12
+                font.pixelSize: 16
                 font.bold: true
             }
 
             Rectangle {
-                x: 18
-                y: 26
-                width: card.width - 36
-                height: 36
-                radius: 10
+                x: 0
+                y: 32
+                width: root.colWidth
+                height: 52
+                radius: 12
                 color: "#0cffffff"
                 border.width: 1
                 border.color: passwordInput.activeFocus ? "#7be9ca" : "#1affffff"
@@ -587,26 +697,26 @@ PanelWindow {
                     id: passwordInput
 
                     anchors.fill: parent
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 12
+                    anchors.leftMargin: 14
+                    anchors.rightMargin: 14
                     verticalAlignment: TextInput.AlignVCenter
                     echoMode: TextInput.Password
                     passwordCharacter: "•"
                     color: "#ffffff"
                     selectionColor: "#7be9ca"
                     selectedTextColor: "#14201b"
-                    font.pixelSize: 13
+                    font.pixelSize: 17
                     onTextChanged: root.password = text
                     onAccepted: root.submitPassword()
                 }
             }
 
             Rectangle {
-                x: 18
-                y: 74
-                width: (card.width - 44) / 2
-                height: 32
-                radius: 10
+                x: 0
+                y: 98
+                width: (root.colWidth - 10) / 2
+                height: 44
+                radius: 12
                 color: cancelMouse.containsMouse ? "#14ffffff" : "#0cffffff"
 
                 Behavior on color {
@@ -617,7 +727,7 @@ PanelWindow {
                     anchors.centerIn: parent
                     text: "Отмена"
                     color: "#80ffffff"
-                    font.pixelSize: 11
+                    font.pixelSize: 14
                     font.bold: true
                 }
 
@@ -635,11 +745,11 @@ PanelWindow {
             }
 
             Rectangle {
-                x: 18 + (card.width - 44) / 2 + 8
-                y: 74
-                width: (card.width - 44) / 2
-                height: 32
-                radius: 10
+                x: (root.colWidth - 10) / 2 + 10
+                y: 98
+                width: (root.colWidth - 10) / 2
+                height: 44
+                radius: 12
                 color: connectMouse.containsMouse ? "#8ff0d2" : "#7be9ca"
 
                 Behavior on color {
@@ -650,7 +760,7 @@ PanelWindow {
                     anchors.centerIn: parent
                     text: root.busy ? "Подключение…" : "Подключить"
                     color: "#14201b"
-                    font.pixelSize: 11
+                    font.pixelSize: 14
                     font.bold: true
                 }
 
@@ -667,57 +777,186 @@ PanelWindow {
         }
 
         // ------------------------------------------------------------------
-        // Яркость
+        // Устройства воспроизведения (левая колонка)
+        // ------------------------------------------------------------------
+        Rectangle {
+            x: root.cardPad
+            y: root.audioTop
+            width: root.colWidth
+            height: 50
+            radius: 12
+            color: audioMouse.containsMouse ? "#14ffffff" : "transparent"
+
+            Behavior on color {
+                ColorAnimation { duration: 120 }
+            }
+
+            Text {
+                x: 14
+                y: 15
+                text: "󰓃"
+                color: "#b4befe"
+                font.family: "JetBrainsMono Nerd Font"
+                font.pixelSize: 20
+            }
+
+            Text {
+                x: 46
+                y: 7
+                text: "Вывод звука"
+                color: "#80ffffff"
+                font.pixelSize: 12
+            }
+
+            Text {
+                x: 46
+                y: 23
+                width: parent.width - 46 - 32
+                text: root.currentSink ? root.currentSink.label : "Устройства не найдены"
+                elide: Text.ElideRight
+                color: "#ffffff"
+                font.pixelSize: 15
+                font.bold: true
+            }
+
+            Text {
+                anchors.right: parent.right
+                anchors.rightMargin: 14
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.devicesOpen ? "󰅀" : "󰅁"
+                color: "#80ffffff"
+                font.family: "JetBrainsMono Nerd Font"
+                font.pixelSize: 16
+            }
+
+            MouseArea {
+                id: audioMouse
+
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    root.devicesOpen = !root.devicesOpen
+                    if (root.devicesOpen)
+                        root.refresh()
+                }
+            }
+        }
+
+        Item {
+            x: root.cardPad
+            y: root.audioListTop
+            width: root.colWidth
+            height: root.audioListHeight
+            visible: root.devicesOpen
+            clip: true
+
+            Column {
+                width: parent.width
+                spacing: 2
+
+                Repeater {
+                    model: root.audioItems.slice(0, 4)
+
+                    delegate: Rectangle {
+                        required property var modelData
+
+                        width: root.colWidth
+                        height: 36
+                        radius: 10
+                        color: modelData.active
+                            ? "#1a7be9ca"
+                            : (deviceMouse.containsMouse ? "#14ffffff" : "transparent")
+
+                        Behavior on color {
+                            ColorAnimation { duration: 120 }
+                        }
+
+                        Text {
+                            x: 14
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: modelData.active ? "󰄬" : " "
+                            color: "#7be9ca"
+                            font.family: "JetBrainsMono Nerd Font"
+                            font.pixelSize: 17
+                        }
+
+                        Text {
+                            x: 42
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width - 42 - 14
+                            text: modelData.label || modelData.name || ""
+                            elide: Text.ElideRight
+                            color: "#ffffff"
+                            font.pixelSize: 14
+                        }
+
+                        MouseArea {
+                            id: deviceMouse
+
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            enabled: !root.busy
+                            onClicked: root.selectSink(modelData.name)
+                        }
+                    }
+                }
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // Яркость (правая колонка)
         // ------------------------------------------------------------------
         Text {
-            x: 18
-            y: root.brightnessTop
+            x: root.rightX
+            y: root.contentTop + 4
             text: "󰃠"
             color: "#7be9ca"
             font.family: "JetBrainsMono Nerd Font"
-            font.pixelSize: 15
+            font.pixelSize: 22
         }
 
         Text {
-            x: 42
-            y: root.brightnessTop + 1
+            x: root.rightX + 34
+            y: root.contentTop + 5
             text: "Яркость"
             color: "#ffffff"
-            font.pixelSize: 11
+            font.pixelSize: 16
             font.bold: true
         }
 
         Text {
             anchors.right: parent.right
-            anchors.rightMargin: 18
-            y: root.brightnessTop + 1
+            anchors.rightMargin: root.cardPad
+            y: root.contentTop + 5
             text: root.brightness + "%"
             color: root.brightnessBusy ? "#80ffffff" : "#7be9ca"
-            font.pixelSize: 11
+            font.pixelSize: 16
             font.bold: true
         }
 
         Item {
             id: brightnessSlider
 
-            x: 18
-            y: root.brightnessTop + 26
-            width: card.width - 36
-            height: 20
+            x: root.rightX
+            y: root.contentTop + 50
+            width: root.colWidth
+            height: 32
 
             Rectangle {
                 id: brightnessTrack
 
                 anchors.verticalCenter: parent.verticalCenter
                 width: parent.width
-                height: 6
-                radius: 3
+                height: 8
+                radius: 4
                 color: "#26ffffff"
 
                 Rectangle {
                     width: parent.width * root.brightness / 100
                     height: parent.height
-                    radius: 3
+                    radius: 4
                     color: root.brightnessBusy ? "#80ffffff" : "#7be9ca"
 
                     Behavior on width {
@@ -727,13 +966,13 @@ PanelWindow {
             }
 
             Rectangle {
-                width: 14
-                height: 14
-                radius: 7
+                width: 22
+                height: 22
+                radius: 11
                 anchors.verticalCenter: parent.verticalCenter
                 x: (parent.width - width) * root.brightness / 100
                 color: root.brightnessBusy ? "#80ffffff" : "#7be9ca"
-                border.width: 2
+                border.width: 3
                 border.color: "#121820"
             }
 
@@ -757,150 +996,258 @@ PanelWindow {
         }
 
         // ------------------------------------------------------------------
-        // Устройства воспроизведения
+        // Bluetooth (правая колонка, левая половина)
         // ------------------------------------------------------------------
+        Text {
+            x: root.rightX
+            y: root.bluetoothTop
+            text: "󰂯"
+            color: root.btAdapter && root.btAdapter.enabled ? "#b4befe" : "#80ffffff"
+            font.family: "JetBrainsMono Nerd Font"
+            font.pixelSize: 22
+        }
+
+        Text {
+            x: root.rightX + 34
+            y: root.bluetoothTop + 1
+            text: "Bluetooth"
+            color: "#ffffff"
+            font.pixelSize: 16
+            font.bold: true
+        }
+
+        Text {
+            x: root.rightX + root.halfWidth - 56 - 8 - width
+            y: root.bluetoothTop + 4
+            text: root.btAdapter
+                ? (root.btAdapter.enabled ? "Вкл" : "Выкл")
+                : "Нет адаптера"
+            color: root.btAdapter && root.btAdapter.enabled ? "#7be9ca" : "#80ffffff"
+            font.pixelSize: 13
+            font.bold: true
+        }
+
+        // Переключатель питания адаптера
         Rectangle {
-            x: 12
-            y: root.audioTop
-            width: card.width - 24
-            height: 40
-            radius: 10
-            color: audioMouse.containsMouse ? "#14ffffff" : "transparent"
+            id: btSwitch
+
+            x: root.rightX + root.halfWidth - 56
+            y: root.bluetoothTop
+            width: 56
+            height: 30
+            radius: 15
+            opacity: root.btAdapter ? 1 : 0.4
+            color: root.btAdapter && root.btAdapter.enabled ? "#7be9ca" : "#26ffffff"
 
             Behavior on color {
-                ColorAnimation { duration: 120 }
+                ColorAnimation { duration: 150 }
             }
 
-            Text {
-                x: 12
-                y: 11
-                text: "󰓃"
-                color: "#b4befe"
-                font.family: "JetBrainsMono Nerd Font"
-                font.pixelSize: 15
-            }
+            Rectangle {
+                width: 24
+                height: 24
+                radius: 12
+                y: 3
+                x: root.btAdapter && root.btAdapter.enabled ? parent.width - width - 3 : 3
+                color: root.btAdapter && root.btAdapter.enabled ? "#14201b" : "#80ffffff"
 
-            Text {
-                x: 38
-                y: 5
-                text: "Вывод звука"
-                color: "#80ffffff"
-                font.pixelSize: 9
-            }
-
-            Text {
-                x: 38
-                y: 18
-                width: parent.width - 38 - 30
-                text: root.currentSink ? root.currentSink.label : "Устройства не найдены"
-                elide: Text.ElideRight
-                color: "#ffffff"
-                font.pixelSize: 12
-                font.bold: true
-            }
-
-            Text {
-                anchors.right: parent.right
-                anchors.rightMargin: 12
-                anchors.verticalCenter: parent.verticalCenter
-                text: root.devicesOpen ? "󰅀" : "󰅁"
-                color: "#80ffffff"
-                font.family: "JetBrainsMono Nerd Font"
-                font.pixelSize: 13
+                Behavior on x {
+                    NumberAnimation {
+                        duration: 150
+                        easing.type: Easing.OutCubic
+                    }
+                }
             }
 
             MouseArea {
-                id: audioMouse
-
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
+                enabled: root.btAdapter !== null
                 onClicked: {
-                    root.devicesOpen = !root.devicesOpen
-                    if (root.devicesOpen)
-                        root.refresh()
+                    if (root.btAdapter)
+                        root.btAdapter.enabled = !root.btAdapter.enabled
                 }
             }
         }
 
-        Item {
-            x: 12
-            y: root.audioListTop
-            width: card.width - 24
-            height: root.audioListHeight
-            visible: root.devicesOpen
-            clip: true
+        Text {
+            x: root.rightX
+            y: root.bluetoothTop + 36
+            width: root.halfWidth
+            elide: Text.ElideRight
+            text: !root.btAdapter
+                ? "Адаптер не найден"
+                : (!root.btAdapter.enabled
+                    ? "Bluetooth выключен"
+                    : (root.btConnectedNames.length > 0
+                        ? "Подключено: " + root.btConnectedNames.join(", ")
+                        : "Нет подключённых устройств"))
+            color: root.btConnectedNames.length > 0 ? "#7be9ca" : "#80ffffff"
+            font.pixelSize: 13
+        }
 
-            Column {
-                width: parent.width
-                spacing: 2
+        Repeater {
+            model: root.btAdapter && root.btAdapter.enabled ? root.btDevices : []
 
-                Repeater {
-                    model: root.audioItems.slice(0, 4)
+            delegate: Rectangle {
+                id: btRow
 
-                    delegate: Rectangle {
-                        required property var modelData
+                required property var modelData
 
-                        width: root.cardWidth - 24
-                        height: 32
-                        radius: 8
-                        color: modelData.active
-                            ? "#1a7be9ca"
-                            : (deviceMouse.containsMouse ? "#14ffffff" : "transparent")
+                x: root.rightX
+                y: root.bluetoothTop + 66 + index * 40
+                width: root.halfWidth
+                height: 36
+                radius: 10
+                color: modelData.connected
+                    ? "#1a7be9ca"
+                    : (btMouse.containsMouse ? "#14ffffff" : "transparent")
 
-                        Behavior on color {
-                            ColorAnimation { duration: 120 }
-                        }
+                Behavior on color {
+                    ColorAnimation { duration: 120 }
+                }
 
-                        Text {
-                            x: 12
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: modelData.active ? "󰄬" : " "
-                            color: "#7be9ca"
-                            font.family: "JetBrainsMono Nerd Font"
-                            font.pixelSize: 13
-                        }
+                Text {
+                    x: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "󰂱"
+                    color: modelData.connected ? "#7be9ca" : "#80ffffff"
+                    font.family: "JetBrainsMono Nerd Font"
+                    font.pixelSize: 16
+                }
 
-                        Text {
-                            x: 34
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width - 34 - 12
-                            text: modelData.label || modelData.name || ""
-                            elide: Text.ElideRight
-                            color: "#ffffff"
-                            font.pixelSize: 11
-                        }
+                Text {
+                    x: 38
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width - 38 - btSub.width - 24
+                    elide: Text.ElideRight
+                    text: modelData.name || modelData.deviceName || modelData.address || ""
+                    color: "#ffffff"
+                    font.pixelSize: 14
+                }
 
-                        MouseArea {
-                            id: deviceMouse
+                Text {
+                    id: btSub
 
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            enabled: !root.busy
-                            onClicked: root.selectSink(modelData.name)
-                        }
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: modelData.connected ? "Подключено" : ""
+                    color: "#7be9ca"
+                    font.pixelSize: 12
+                }
+
+                MouseArea {
+                    id: btMouse
+
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        if (modelData.connected)
+                            modelData.disconnect()
+                        else
+                            modelData.connect()
                     }
                 }
             }
         }
 
         // ------------------------------------------------------------------
-        // Питание
+        // Мобильные данные (правая колонка, правая половина)
         // ------------------------------------------------------------------
         Text {
-            x: 18
+            x: root.modemX
+            y: root.modemTop
+            text: root.modemIcon()
+            color: root.modem && root.modem.enabled ? "#b4befe" : "#80ffffff"
+            font.family: "JetBrainsMono Nerd Font"
+            font.pixelSize: 22
+        }
+
+        Text {
+            x: root.modemX + 34
+            y: root.modemTop + 1
+            width: root.halfWidth - 34 - 56 - 8
+            elide: Text.ElideRight
+            text: "Мобильные данные"
+            color: "#ffffff"
+            font.pixelSize: 15
+            font.bold: true
+        }
+
+        // Переключатель мобильных данных (WWAN-радио)
+        Rectangle {
+            id: modemSwitch
+
+            x: root.modemX + root.halfWidth - 56
+            y: root.modemTop
+            width: 56
+            height: 30
+            radius: 15
+            opacity: root.modem && root.modem.present === true ? 1 : 0.4
+            color: root.modem && root.modem.enabled === true ? "#7be9ca" : "#26ffffff"
+
+            Behavior on color {
+                ColorAnimation { duration: 150 }
+            }
+
+            Rectangle {
+                width: 24
+                height: 24
+                radius: 12
+                y: 3
+                x: root.modem && root.modem.enabled === true ? parent.width - width - 3 : 3
+                color: root.modem && root.modem.enabled === true ? "#14201b" : "#80ffffff"
+
+                Behavior on x {
+                    NumberAnimation {
+                        duration: 150
+                        easing.type: Easing.OutCubic
+                    }
+                }
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                enabled: root.modem && root.modem.present === true && !root.modemBusy
+                onClicked: root.toggleModem()
+            }
+        }
+
+        Text {
+            x: root.modemX
+            y: root.modemTop + 36
+            width: root.halfWidth
+            elide: Text.ElideRight
+            text: root.modemBusy
+                ? "Переключение…"
+                : (root.modem && root.modem.status ? root.modem.status : "Модем не найден")
+            color: root.modem && root.modem.enabled && root.modem.connected
+                ? "#7be9ca"
+                : "#80ffffff"
+            font.pixelSize: 13
+        }
+
+        // ------------------------------------------------------------------
+        // Питание (правая колонка)
+        // ------------------------------------------------------------------
+        Text {
+            x: root.rightX
             y: root.powerTop
             text: "Питание"
             color: "#80ffffff"
-            font.pixelSize: 9
+            font.pixelSize: 12
         }
 
         Row {
-            x: 18
-            y: root.powerTop + 16
-            width: card.width - 36
-            spacing: 8
+            x: root.rightX
+            y: root.powerTop + 18
+            width: root.colWidth
+            spacing: 10
 
             Repeater {
                 model: root.powerActions
@@ -908,9 +1255,9 @@ PanelWindow {
                 delegate: Rectangle {
                     required property var modelData
 
-                    width: (root.cardWidth - 36 - 24) / 4
-                    height: 38
-                    radius: 10
+                    width: (root.colWidth - 30) / 4
+                    height: 84
+                    radius: 14
                     color: powerMouse.containsMouse ? "#14ffffff" : "#0cffffff"
 
                     Behavior on color {
@@ -919,19 +1266,19 @@ PanelWindow {
 
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        y: 4
+                        y: 12
                         text: modelData.icon
                         color: "#ffffff"
                         font.family: "JetBrainsMono Nerd Font"
-                        font.pixelSize: 15
+                        font.pixelSize: 24
                     }
 
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        y: 23
+                        y: 48
                         text: modelData.label
                         color: "#80ffffff"
-                        font.pixelSize: 9
+                        font.pixelSize: 12
                     }
 
                     MouseArea {

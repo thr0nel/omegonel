@@ -17,7 +17,7 @@
     "modules-left": ["custom/sysinfo", "custom/clock", "custom/lang"],
     "modules-center": ["custom/notifications", "ext/workspaces", "custom/audio_toggle"],
     // custom/battery сам скрывается на десктопе (class=empty).
-    "modules-right": ["custom/mpris", "custom/battery", "pulseaudio", "custom/control"],
+    "modules-right": ["custom/mpris", "custom/battery", "pulseaudio", "custom/modem", "custom/control"],
 
     "custom/sysinfo": {
         "exec": "~/.config/waybar/scripts/sysinfo.sh",
@@ -134,6 +134,20 @@
         "tooltip": false,
         "on-click": "",
         "on-click-right": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
+    },
+
+    // Сотовая связь: сигнал, тип сети (LTE/3G/2G) и оператор.
+    // Данные из ModemManager (mmcli, без sudo) + NetworkManager.
+    "custom/modem": {
+        "exec": "~/.config/waybar/scripts/modem.sh",
+        "return-type": "json",
+        "interval": 10,
+        "signal": 10,
+        "format": "{}",
+        "tooltip": true,
+        "hide-empty-text": true,
+        "on-click": "qs ipc -c desktop call control toggle",
+        "on-click-right": "qs ipc -c desktop call control toggle"
     },
 
     // Центр управления: сеть, яркость, вывод звука и питание в одной

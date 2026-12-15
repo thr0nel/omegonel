@@ -222,6 +222,7 @@ window#waybar {
 #custom-mpris,
 #custom-power,
 #custom-battery,
+#custom-modem,
 #custom-control,
 #custom-audio_toggle {
     font-size: 12px;
@@ -233,6 +234,7 @@ window#waybar {
 #custom-mpris,
 #custom-power,
 #custom-battery,
+#custom-modem,
 #pulseaudio,
 #custom-control {
     border-radius: 99px;
@@ -312,6 +314,34 @@ window#waybar {
 }
 
 #custom-battery.empty {
+    background-color: transparent;
+    padding: 0;
+    margin: 0;
+    min-height: 0;
+}
+
+/* Сотовая связь: индикатор сигнала/типа сети/оператора.
+   Нет модема — таблетка не занимает места (class=empty). */
+#custom-modem {
+    background-color: @power_bg;
+    color: @power_fg;
+}
+
+#custom-modem.lte,
+#custom-modem.mobile-3g,
+#custom-modem.mobile-2g,
+#custom-modem.connected {
+    background-color: @power_bg;
+    color: @power_fg;
+}
+
+#custom-modem.off {
+    background-color: @power_bg;
+    color: @power_fg;
+    opacity: 0.6;
+}
+
+#custom-modem.empty {
     background-color: transparent;
     padding: 0;
     margin: 0;
