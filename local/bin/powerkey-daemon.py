@@ -24,11 +24,35 @@ DEV = os.environ.get("POWERKEY_DEV", "/dev/input/event0")
 KEY_POWER = 116
 KEY_VOLUMEUP = 115
 KEY_VOLUMEDOWN = 114
-RESUME_IGNORE_SEC = 3.0
+RESUME_IGNORE_SEC = 5.0
+SUSPEND_COOLDOWN_SEC = 10.0
+LOCK_FILE = os.environ.get(
+    "POWERKEY_SUSPEND_LOCK",
+    "/run/user/1000/omegonel-suspend",
+)
 
 
 def log(msg: str) -> None:
     print(f"powerkey: {msg}", flush=True)
+
+
+def read_suspend_lock() -> float:
+    try:
+        with open(LOCK_FILE) as f:
+            return float(f.read().strip())
+    except (OSError, ValueError):
+        return 0.0
+
+
+def write_suspend_lock() -> None:
+    try:
+        d = os.path.dirname(LOCK_FILE)
+        if d:
+            os.makedirs(d, exist_ok=True)
+        with open(LOCK_FILE, "w") as f:
+            f.write(str(time.time()))
+    except OSError as e:
+        log(f"warning: cannot write suspend lock {LOCK_FILE}: {e}")
 
 
 def boot_minus_mono() -> float:
@@ -69,6 +93,7 @@ def main() -> int:
             resumed_at = time.monotonic()
             delta = d
             drain(fd)
+            write_suspend_lock()
             log(f"resume detected (slept total {d:.1f}s)")
             continue
         delta = d
@@ -92,6 +117,17 @@ def main() -> int:
         if value != 0:  # действуем на отпускание кнопки, чтобы не дублировать
             continue
 
+        # Лок от повторного suspend: кнопка Power даёт несколько событий на
+        # одно нажатие, из-за чего один и тот же пресс уходил в suspend дважды.
+        elapsed = time.time() - read_suspend_lock()
+        if elapsed < SUSPEND_COOLDOWN_SEC:
+            log(
+                f"ignoring repeated power press (suspend cooldown, "
+                f"{elapsed:.1f}s < {SUSPEND_COOLDOWN_SEC:.0f}s)"
+            )
+            continue
+
+        write_suspend_lock()
         log("power press -> suspend")
         try:
             # Не ждём завершения: suspend() logind асинхронный.

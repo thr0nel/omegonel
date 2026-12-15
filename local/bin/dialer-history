@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# dialer-history — журнал звонков QML-звонилки.
+# Файл: ~/.local/share/dialer/history.json
+# Запись: {id, number, name, direction (in|out|missed), timestamp (unix),
+#          duration_sec, state}
+#
+# Использование:
+#   dialer-history log <direction> <state> <number> [duration_sec] [name] [call_id]
+#   dialer-history list [limit]     — JSON-массив, новые сверху (по умолчанию 100)
+#   dialer-history clear            — очистить журнал
+#
+# Идемпотентность: если передан call_id и запись с таким id уже есть,
+# повторное добавление игнорируется (защита от дублей при перезапуске/опросах).
+set -u
+
+DATA_DIR="${DIALER_DATA_DIR:-$HOME/.local/share/dialer}"
+FILE="$DATA_DIR/history.json"
+CONTACTS="$DATA_DIR/contacts.json"
+MAX_RECORDS="${DIALER_HISTORY_MAX:-500}"
+
+ensure() {
+    mkdir -p "$DATA_DIR" 2>/dev/null || return 1
+    if [ ! -s "$FILE" ]; then
+        printf '[]\n' > "$FILE" || return 1
+    fi
+}
+
+normalize() {
+    local s="${1:-}"
+    s="${s//[[:space:]]/}"
+    s="${s//(/}"
+    s="${s//)/}"
+    s="${s//-/}"
+    if [[ "$s" =~ ^[0-9]{10}$ ]]; then
+        printf '+7%s' "$s"
+    elif [[ "$s" =~ ^8([0-9]{10})$ ]]; then
+        printf '+7%s' "${BASH_REMATCH[1]}"
+    elif [[ "$s" =~ ^7([0-9]{10})$ ]]; then
+        printf '+7%s' "${BASH_REMATCH[1]}"
+    else
+        printf '%s' "$s"
+    fi
+}
+
+lookup_name() {
+    local num="$1"
+    [ -r "$CONTACTS" ] || return 0
+    jq -r --arg n "$num" '
+        first((.[] | select(.number == $n) | .name) // "") // ""
+    ' "$CONTACTS" 2>/dev/null || true
+}
+
+usage() {
+    cat >&2 <<EOF
+usage: $0 log <direction> <state> <number> [duration_sec] [name] [call_id]
+       $0 list [limit]
+       $0 clear
+EOF
+    exit 2
+}
+
+cmd="${1:-list}"
+case "$cmd" in
+log)
+    [ "$#" -ge 4 ] || usage
+    raw_dir="$2"
+    state="${3:-ended}"
+    number_raw="${4:-}"
+    duration="${5:-0}"
+    name="${6:-}"
+    call_id="${7:-}"
+
+    case "$raw_dir" in
+        in|incoming) dir="in" ;;
+        out|outgoing) dir="out" ;;
+        missed) dir="missed" ;;
+        *) dir="out" ;;
+    esac
+    number="$(normalize "$number_raw")"
+
+    duration="${duration//[^0-9]/}"
+    [ -n "$duration" ] || duration=0
+    [ "$duration" -ge 0 ] 2>/dev/null || duration=0
+
+    if [ -z "$number" ] && [ -z "$call_id" ]; then
+        echo "dialer-history: пустой номер" >&2
+        exit 2
+    fi
+    if [ -z "$name" ]; then
+        name="$(lookup_name "$number")"
+    fi
+
+    now="${DIALER_NOW:-$(date +%s)}"
+    [[ "$now" =~ ^[0-9]+$ ]] || now="$(date +%s)"
+    max="$MAX_RECORDS"
+    [[ "$max" =~ ^[0-9]+$ ]] || max=500
+
+    ensure || exit 1
+    (
+        flock -w 5 9 || exit 1
+        tmp="$(mktemp "$DATA_DIR/.history.XXXXXX")" || exit 1
+        if jq -c \
+            --arg id "$call_id" \
+            --arg number "$number" \
+            --arg name "$name" \
+            --arg dir "$dir" \
+            --arg state "$state" \
+            --argjson ts "$now" \
+            --argjson dur "$duration" \
+            --argjson max "$max" '
+            if ($id != "" and any(.[]; .id == $id)) then .
+            else
+                . + [{id: $id, number: $number, name: $name,
+                      direction: $dir, timestamp: $ts,
+                      duration_sec: $dur, state: $state}]
+                | if length > $max then .[-$max:] else . end
+            end
+        ' "$FILE" >"$tmp" 2>/dev/null; then
+            mv "$tmp" "$FILE" || { rm -f "$tmp"; exit 1; }
+        else
+            rm -f "$tmp"
+            echo "dialer-history: файл журнала повреждён" >&2
+            exit 1
+        fi
+    ) 9>"$DATA_DIR/.history.lock" || exit 1
+    printf 'ok\n'
+    ;;
+list)
+    limit="${2:-100}"
+    limit="${limit//[^0-9]/}"
+    [ -n "$limit" ] || limit=100
+    ensure || exit 1
+    out="$(jq -c --argjson lim "$limit" 'reverse | .[:$lim]' "$FILE" 2>/dev/null)" || out='[]'
+    [ -n "$out" ] || out='[]'
+    printf '%s\n' "$out"
+    ;;
+clear)
+    ensure || exit 1
+    (
+        flock -w 5 9 || exit 1
+        tmp="$(mktemp "$DATA_DIR/.history.XXXXXX")" || exit 1
+        printf '[]\n' >"$tmp" && mv "$tmp" "$FILE" || { rm -f "$tmp"; exit 1; }
+    ) 9>"$DATA_DIR/.history.lock" || exit 1
+    printf 'ok\n'
+    ;;
+*)
+    usage
+    ;;
+esac

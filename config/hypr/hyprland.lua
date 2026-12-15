@@ -87,7 +87,6 @@ hl.on("hyprland.start", function()
 	-- hyprlock отключён: крашится на Adreno (красный экран смерти Hyprland),
 	-- поэтому ни автологин, ни idle (hypridle) не используют блокировку экрана.
 	hl.exec_cmd("waybar")
-	hl.exec_cmd("hypridle")
 	-- Входящие звонки: пользовательский watcher call-profile-switch сам
 	-- поднимает оверлей ~/.local/bin/dialer open при состоянии ringing-in
 	-- OnePlus Alert Slider: позиции 0/1/2 -> рабочие столы 1/2/3
@@ -255,8 +254,8 @@ hl.config({
 		disable_hyprland_logo = true,
 		disable_splash_rendering = true,
 		middle_click_paste = false,
-		key_press_enables_dpms = true,
-		mouse_move_enables_dpms = true,
+		key_press_enables_dpms = false,
+		mouse_move_enables_dpms = false,
 	},
 })
 

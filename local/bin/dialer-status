@@ -21,6 +21,15 @@ list_out="$(timeout 3 gdbus call --system \
     --dest "$DEST" --object-path "$MODEM" \
     --method org.freedesktop.ModemManager1.Modem.Voice.ListCalls 2>/dev/null)" || ok=false
 
+parse_code() {
+    local s="${1:-}"
+    if [[ "$s" =~ uint32[[:space:]]+([0-9]+) ]]; then
+        printf '%s' "${BASH_REMATCH[1]}"
+    elif [[ "$s" =~ ([0-9]+) ]]; then
+        printf '%s' "${BASH_REMATCH[1]}"
+    fi
+}
+
 if [ "$ok" = true ]; then
     paths="$(printf '%s' "$list_out" \
         | grep -oE "/org/freedesktop/ModemManager1/Call/[0-9]+" | sort -u)"
@@ -34,13 +43,13 @@ if [ "$ok" = true ]; then
         raw_dir="$(get_prop Direction)"
         raw_num="$(get_prop Number)"
 
-        state_code="$(printf '%s' "$raw_state" | grep -oE '[0-9]+' | head -n 1)"
-        dir_code="$(printf '%s' "$raw_dir" | grep -oE '[0-9]+' | head -n 1)"
+        state_code="$(parse_code "$raw_state")"
+        dir_code="$(parse_code "$raw_dir")"
         [ -n "$state_code" ] || state_code=0
         [ -n "$dir_code" ] || dir_code=0
 
         number=""
-        if [[ "$raw_num" =~ \(\'([^\']*)\',\) ]]; then
+        if [[ "$raw_num" =~ \'([^\']*)\' ]]; then
             number="${BASH_REMATCH[1]}"
         fi
 
@@ -93,10 +102,112 @@ fi
 ok_bool=false
 [ "$ok" = true ] && ok_bool=true
 
+# ---------------------------------------------------------------------------
+# Журнал звонков: отслеживаем переходы состояний по path вызова и пишем
+# завершённые вызовы в ~/.local/share/dialer/history.json через dialer-history.
+# Идемпотентность по id = path вызова. Любые ошибки логирования игнорируются,
+# чтобы не сломать основной JSON статуса.
+# ---------------------------------------------------------------------------
+DATA_DIR="${DIALER_DATA_DIR:-$HOME/.local/share/dialer}"
+TRACK_FILE="$DATA_DIR/calls-track.json"
+HISTORY_BIN="${DIALER_HISTORY_BIN:-$HOME/.local/bin/dialer-history}"
+
+track_calls() {
+    [ -x "$HISTORY_BIN" ] || return 0
+    mkdir -p "$DATA_DIR" 2>/dev/null || return 0
+    if [ "$calls_json" = "[]" ]; then
+        if [ ! -s "$TRACK_FILE" ] || [ "$(tr -d '[:space:]' <"$TRACK_FILE" 2>/dev/null)" = "{}" ]; then
+            return 0
+        fi
+    fi
+    (
+        flock -w 1 9 || return 0
+        if [ ! -s "$TRACK_FILE" ] || ! jq -e 'type == "object"' "$TRACK_FILE" >/dev/null 2>&1; then
+            printf '{}\n' >"$TRACK_FILE" || return 0
+        fi
+        now="${DIALER_NOW:-$(date +%s)}"
+        [[ "$now" =~ ^[0-9]+$ ]] || now="$(date +%s)"
+        updated="$(jq -c -n \
+            --argjson calls "$calls_json" \
+            --argjson now "$now" \
+            --slurpfile old "$TRACK_FILE" '
+            def finalize($p; $c; $now):
+                (if ($c.direction // "unknown") == "incoming" then
+                    (if ($c.answered // false) then "in" else "missed" end)
+                 elif ($c.direction // "unknown") == "outgoing" then "out"
+                 else "out" end) as $dir |
+                {id: $p,
+                 direction: $dir,
+                 state: (if $dir == "missed" then "missed" else "ended" end),
+                 number: ($c.number // ""),
+                 duration_sec: (if ($c.answered // false) and (($c.active_start // 0) > 0)
+                                then ([($now - $c.active_start), 0] | max) else 0 end),
+                 timestamp: ($c.first_seen // $now)};
+            ($old[0] // {}) as $old |
+            ($calls | map(select(.state_code >= 1 and .state_code <= 7))) as $live |
+            ((($old | keys) + ($live | map(.path))) | unique) as $paths |
+            reduce $paths[] as $p ({track: {}, done: []};
+                ($live | map(select(.path == $p)) | last) as $call |
+                ($old[$p] // null) as $prev |
+                if $call == null then
+                    if $prev != null then
+                        .done += [finalize($p; $prev; $now)]
+                    else . end
+                elif $call.state_code == 7 then
+                    if $prev != null then
+                        ($prev + {
+                            direction: (if ($call.direction // "unknown") != "unknown"
+                                        then $call.direction else $prev.direction end),
+                            number: (if ($call.number // "") != ""
+                                     then $call.number else $prev.number end)
+                        }) as $cur |
+                        .done += [finalize($p; $cur; $now)]
+                    else . end
+                else
+                    ($prev // {first_seen: $now, active_start: 0, answered: false,
+                               direction: "unknown", number: ""}) as $base |
+                    ($call.state_code == 4 or $call.state_code == 5 or $call.state_code == 6) as $is_active |
+                    ($base + {
+                        first_seen: ($base.first_seen // $now),
+                        direction: (if ($call.direction // "unknown") != "unknown"
+                                    then $call.direction else $base.direction end),
+                        number: (if ($call.number // "") != ""
+                                 then $call.number else $base.number end),
+                        answered: (if $is_active then true else ($base.answered // false) end),
+                        active_start: (if $is_active and (($base.active_start // 0) == 0)
+                                       then $now else ($base.active_start // 0) end),
+                        last_state: $call.state
+                    }) as $cur |
+                    .track[$p] = $cur
+                end
+            )' 2>/dev/null)" || return 0
+        [ -n "$updated" ] || return 0
+        tmp="$(mktemp "$DATA_DIR/.calls-track.XXXXXX")" || return 0
+        if printf '%s' "$updated" | jq -c '.track' >"$tmp" 2>/dev/null; then
+            mv "$tmp" "$TRACK_FILE" || { rm -f "$tmp"; return 0; }
+        else
+            rm -f "$tmp"
+            return 0
+        fi
+        while IFS= read -r rec; do
+            [ -n "$rec" ] || continue
+            id="$(printf '%s' "$rec" | jq -r '.id // ""')"
+            [ -n "$id" ] || continue
+            dir="$(printf '%s' "$rec" | jq -r '.direction // "out"')"
+            state="$(printf '%s' "$rec" | jq -r '.state // "ended"')"
+            num="$(printf '%s' "$rec" | jq -r '.number // ""')"
+            dur="$(printf '%s' "$rec" | jq -r '.duration_sec // 0')"
+            "$HISTORY_BIN" log "$dir" "$state" "$num" "$dur" "" "$id" >/dev/null 2>&1 || true
+        done < <(printf '%s' "$updated" | jq -c '.done[]?' 2>/dev/null)
+    ) 9>"$DATA_DIR/.calls-track.lock" || true
+}
+
+track_calls
+
 jq -cn \
     --argjson ok "$ok_bool" \
     --argjson calls "$calls_json" '
-    ($calls | map(select(.state_code != 7))) as $live |
+    ($calls | map(select(.state_code >= 1 and .state_code <= 6))) as $live |
     ($live | sort_by(.priority) | .[0]) as $p |
     {ok: $ok,
      active: ($p != null),
