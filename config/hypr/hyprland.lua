@@ -84,12 +84,8 @@ end
 -- ----------------------------------------------------------------------------
 
 hl.on("hyprland.start", function()
-	-- Автологин SDDM (файл создаёт `install.sh --with-autologin`) входит в
-	-- сессию без пароля, поэтому сразу показываем экран блокировки.
-	-- Небольшая задержка — чтобы композитор успел поднять сокеты и столы.
-	if file_exists("/etc/sddm.conf.d/10-autologin.conf") then
-		hl.exec_cmd("sleep 1; exec hyprlock --immediate-render")
-	end
+	-- hyprlock отключён: крашится на Adreno (красный экран смерти Hyprland),
+	-- поэтому ни автологин, ни idle (hypridle) не используют блокировку экрана.
 	hl.exec_cmd("waybar")
 	hl.exec_cmd("hypridle")
 	-- Входящие звонки: пользовательский watcher call-profile-switch сам
