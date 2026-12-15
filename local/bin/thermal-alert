@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# ~/.local/bin/thermal-alert
+# Мониторинг температуры SoC (SDM845: cpu*_thermal / cluster*_thermal)
+# и уведомление о перегреве через freedesktop Notifications (notify-send/dunstify/gdbus).
+#
+# Порог: >75°C (ALERT_C), сброс кулдауна при <70°C (RESET_C),
+# повторное уведомление не чаще раза в 120 секунд (COOLDOWN).
+# Запуск: --loop (daemon для systemd user service), --once (одна проверка),
+# --temp (напечатать текущую t°C SoC и выйти).
+
+set -u
+
+INTERVAL="${THERMAL_ALERT_INTERVAL:-10}"
+ALERT_C="${THERMAL_ALERT_ON:-75}"
+RESET_C="${THERMAL_ALERT_OFF:-70}"
+COOLDOWN="${THERMAL_ALERT_COOLDOWN:-120}"
+DRY_RUN="${THERMAL_ALERT_DRY_RUN:-0}"
+STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/thermal-alert"
+LAST_FILE="$STATE_DIR/last_notify"
+mkdir -p "$STATE_DIR" 2>/dev/null || true
+
+log() {
+    printf '%s thermal-alert: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"
+}
+
+# Максимальная температура CPU/кластеров SoC в °C (целое).
+read_temp() {
+    local best="" t hw name tz tz_type
+    for hw in /sys/class/hwmon/hwmon*; do
+        [ -r "$hw/name" ] && [ -r "$hw/temp1_input" ] || continue
+        read -r name < "$hw/name" 2>/dev/null || continue
+        case "$name" in
+            cpu[0-9]_thermal | cpu[0-9][0-9]_thermal | cluster[0-9]_thermal)
+                read -r t < "$hw/temp1_input" 2>/dev/null || continue
+                [[ "$t" =~ ^[0-9]+$ ]] || continue
+                if [ -z "$best" ] || [ "$t" -gt "$best" ]; then
+                    best="$t"
+                fi
+                ;;
+        esac
+    done
+    if [ -z "$best" ]; then
+        for tz in /sys/class/thermal/thermal_zone*; do
+            [ -r "$tz/type" ] && [ -r "$tz/temp" ] || continue
+            read -r tz_type < "$tz/type" 2>/dev/null || continue
+            case "$tz_type" in
+                cpu[0-9]*-thermal | cpu[0-9][0-9]*-thermal | cluster[0-9]*-thermal)
+                    read -r t < "$tz/temp" 2>/dev/null || continue
+                    [[ "$t" =~ ^[0-9]+$ ]] || continue
+                    if [ -z "$best" ] || [ "$t" -gt "$best" ]; then
+                        best="$t"
+                    fi
+                    ;;
+            esac
+        done
+    fi
+    [ -n "$best" ] || return 1
+    printf '%s\n' $((best / 1000))
+}
+
+send_notify() {
+    local temp="$1"
+    if [ "$DRY_RUN" = "1" ]; then
+        log "DRY-RUN: notify-send -a thermal \"Перегрев\" \"SoC: ${temp}°C\""
+        return 0
+    fi
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send -a thermal -u critical "Перегрев" "SoC: ${temp}°C" && return 0
+    fi
+    # libnotify на kupfer не установлен (dunstify тоже сломан — нет libnotify.so.4),
+    # поэтому шлём напрямую через D-Bus (busctl из systemd).
+    if command -v busctl >/dev/null 2>&1; then
+        busctl --user call org.freedesktop.Notifications \
+            /org/freedesktop/Notifications \
+            org.freedesktop.Notifications Notify \
+            susssasa{sv}i "thermal" 0 "" "Перегрев" "SoC: ${temp}°C" 0 0 10000 >/dev/null && return 0
+    fi
+    if command -v dunstify >/dev/null 2>&1; then
+        dunstify -a thermal -u critical "Перегрев" "SoC: ${temp}°C" && return 0
+    fi
+    return 1
+}
+
+check_once() {
+    local temp now last
+    if ! temp="$(read_temp)"; then
+        log "не удалось прочитать температуру SoC"
+        return 1
+    fi
+    now="${EPOCHSECONDS:-$(date +%s)}"
+
+    # Остыли ниже порога сброса — разрешаем немедленное уведомление при новом нагреве.
+    if [ "$temp" -lt "$RESET_C" ]; then
+        rm -f "$LAST_FILE" 2>/dev/null || true
+        return 0
+    fi
+
+    if [ "$temp" -le "$ALERT_C" ]; then
+        return 0
+    fi
+
+    last=0
+    if [ -r "$LAST_FILE" ]; then
+        read -r last < "$LAST_FILE" 2>/dev/null || last=0
+    fi
+    [[ "$last" =~ ^[0-9]+$ ]] || last=0
+
+    if [ $((now - last)) -ge "$COOLDOWN" ]; then
+        if send_notify "$temp"; then
+            printf '%s\n' "$now" > "$LAST_FILE"
+            log "перегрев: SoC ${temp}°C — уведомление отправлено"
+        else
+            log "перегрев: SoC ${temp}°C — ошибка отправки уведомления"
+        fi
+    fi
+}
+
+run_loop() {
+    trap 'exit 0' TERM INT
+    while :; do
+        check_once || true
+        sleep "$INTERVAL" &
+        wait $!
+    done
+}
+
+case "${1:---loop}" in
+    --loop) run_loop ;;
+    --once) check_once ;;
+    --temp) read_temp ;;
+    *) echo "Usage: $0 [--loop|--once|--temp]" >&2; exit 2 ;;
+esac

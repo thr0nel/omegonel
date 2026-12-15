@@ -1,0 +1,16 @@
+[Unit]
+Description=SoC thermal monitor and overheat notification
+Documentation=file:///home/thronel/.local/bin/thermal-alert
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/thermal-alert --loop
+Restart=always
+RestartSec=5
+Environment=THERMAL_ALERT_INTERVAL=10
+Environment=THERMAL_ALERT_ON=75
+Environment=THERMAL_ALERT_OFF=70
+Environment=THERMAL_ALERT_COOLDOWN=120
+
+[Install]
+WantedBy=default.target

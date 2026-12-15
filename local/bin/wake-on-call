@@ -1,0 +1,75 @@
+#!/bin/bash
+# wake-on-call — будит экран Hyprland при входящем/активном звонке ModemManager.
+# Слушает org.freedesktop.ModemManager1.Call.StateChanged на системной шине.
+# НЕ делает suspend/resume и не трогает модем: только hyprctl dispatch dpms on.
+#
+# Состояния ModemManager Call.State:
+#   0 unknown, 1 dialing, 2 ringing-out, 3 ringing-in,
+#   4 active, 5 held, 6 waiting, 7 terminated
+#
+# Использование:
+#   wake-on-call          — демон (для systemd --user)
+#   wake-on-call --test   — однократно разбудить экран и выйти
+
+set -u
+
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/1000}"
+export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}"
+if [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+    HYPRLAND_INSTANCE_SIGNATURE="$(ls -1 "$XDG_RUNTIME_DIR/hypr/" 2>/dev/null | head -1)"
+    export HYPRLAND_INSTANCE_SIGNATURE
+fi
+
+IFACE="org.freedesktop.ModemManager1.Call"
+LOG="${HOME:-/home/thronel}/.cache/wake-on-call.log"
+
+log() {
+    mkdir -p "$(dirname "$LOG")" 2>/dev/null || true
+    printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$LOG" 2>/dev/null || true
+}
+
+wake_screen() {
+    local reason="${1:-wake}"
+    log "wake screen: $reason"
+    if command -v hyprctl >/dev/null 2>&1; then
+        # Hyprland 0.57 Lua-конфиг: dispatch принимает Lua-выражение
+        hyprctl dispatch 'hl.dsp.dpms("on")' >/dev/null 2>&1 || \
+            log "WARNING: hyprctl dispatch dpms on failed"
+    fi
+}
+
+if [ "${1:-}" = "--test" ]; then
+    wake_screen "manual test"
+    exit 0
+fi
+
+log "starting wake-on-call monitor (socket=${HYPRLAND_INSTANCE_SIGNATURE:-none})"
+
+stdbuf -oL -eL dbus-monitor --system \
+    "type='signal',interface='$IFACE',member='StateChanged'" |
+while IFS= read -r line; do
+    if [[ "$line" == *"member=StateChanged"* ]]; then
+        path="${line#*path=}"
+        path="${path%%;*}"
+        vals=()
+        continue
+    fi
+    if [ -n "${path:-}" ] && [[ "$line" =~ ^[[:space:]]*int32[[:space:]]+(-?[0-9]+)[[:space:]]*$ ]]; then
+        vals+=("${BASH_REMATCH[1]}")
+        if [ "${#vals[@]}" -ge 2 ]; then
+            old="${vals[0]}"
+            new="${vals[1]}"
+            log "StateChanged path=$path old=$old new=$new"
+            # Любое не-завершённое состояние звонка будит экран.
+            # Особенно 3 = ringing-in (входящий).
+            if [ "$new" -ne 7 ]; then
+                case "$new" in
+                    3) wake_screen "incoming call ($path)" ;;
+                    *) wake_screen "call state $new ($path)" ;;
+                esac
+            fi
+            path=""
+            vals=()
+        fi
+    fi
+done

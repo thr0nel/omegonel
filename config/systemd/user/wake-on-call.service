@@ -1,0 +1,16 @@
+[Unit]
+Description=Wake Hyprland screen on incoming ModemManager call
+After=dbus.socket
+Requires=dbus.socket
+
+[Service]
+Type=simple
+Environment="XDG_RUNTIME_DIR=/run/user/%U"
+Environment="WAYLAND_DISPLAY=wayland-1"
+ExecStart=/home/thronel/.local/bin/wake-on-call
+Restart=always
+RestartSec=2
+Slice=session.slice
+
+[Install]
+WantedBy=default.target

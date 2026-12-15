@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# dialer-status — состояние голосовых вызовов ModemManager в JSON.
+# Используется QML-звонилкой (~/.config/quickshell/dialer) и для отладки.
+# Читает D-Bus напрямую (gdbus), т.к. mmcli -J отдаёт нестабильную схему,
+# а Call API ModemManager стабилен:
+#   Voice.ListCalls -> [o]
+#   Call.State      u: 0 unknown,1 dialing,2 ringing-out,3 ringing-in,
+#                      4 active,5 held,6 waiting,7 terminated
+#   Call.Direction  u: 0 unknown,1 incoming,2 outgoing
+#   Call.Number     s
+set -u
+
+DEST="org.freedesktop.ModemManager1"
+MODEM="${DIALER_MODEM_PATH:-/org/freedesktop/ModemManager1/Modem/0}"
+IFACE="org.freedesktop.ModemManager1.Call"
+
+ok=true
+calls_json="[]"
+
+list_out="$(timeout 3 gdbus call --system \
+    --dest "$DEST" --object-path "$MODEM" \
+    --method org.freedesktop.ModemManager1.Modem.Voice.ListCalls 2>/dev/null)" || ok=false
+
+if [ "$ok" = true ]; then
+    paths="$(printf '%s' "$list_out" \
+        | grep -oE "/org/freedesktop/ModemManager1/Call/[0-9]+" | sort -u)"
+    for p in $paths; do
+        get_prop() {
+            timeout 2 gdbus call --system --dest "$DEST" --object-path "$p" \
+                --method org.freedesktop.DBus.Properties.Get "$IFACE" "$1" 2>/dev/null
+        }
+
+        raw_state="$(get_prop State)"
+        raw_dir="$(get_prop Direction)"
+        raw_num="$(get_prop Number)"
+
+        state_code="$(printf '%s' "$raw_state" | grep -oE '[0-9]+' | head -n 1)"
+        dir_code="$(printf '%s' "$raw_dir" | grep -oE '[0-9]+' | head -n 1)"
+        [ -n "$state_code" ] || state_code=0
+        [ -n "$dir_code" ] || dir_code=0
+
+        number=""
+        if [[ "$raw_num" =~ \(\'([^\']*)\',\) ]]; then
+            number="${BASH_REMATCH[1]}"
+        fi
+
+        case "$state_code" in
+            0) state="unknown" ;;
+            1) state="dialing" ;;
+            2) state="ringing-out" ;;
+            3) state="ringing-in" ;;
+            4) state="active" ;;
+            5) state="held" ;;
+            6) state="waiting" ;;
+            7) state="terminated" ;;
+            *) state="unknown" ;;
+        esac
+        case "$dir_code" in
+            0) direction="unknown" ;;
+            1) direction="incoming" ;;
+            2) direction="outgoing" ;;
+            *) direction="unknown" ;;
+        esac
+
+        # Приоритет выбора основного вызова: входящий > активный > ожидание >
+        # удержан > исходящий гудок > набор.
+        case "$state_code" in
+            3) prio=0 ;;
+            4) prio=1 ;;
+            6) prio=2 ;;
+            5) prio=3 ;;
+            2) prio=4 ;;
+            1) prio=5 ;;
+            *) prio=9 ;;
+        esac
+
+        obj="$(jq -cn \
+            --arg path "$p" \
+            --arg state "$state" \
+            --argjson state_code "$state_code" \
+            --arg direction "$direction" \
+            --argjson direction_code "$dir_code" \
+            --arg number "$number" \
+            --argjson priority "$prio" \
+            '{path: $path, state: $state, state_code: $state_code,
+              direction: $direction, direction_code: $direction_code,
+              number: $number, priority: $priority}')"
+        calls_json="$(jq -cn --argjson arr "$calls_json" --argjson obj "$obj" \
+            '$arr + [$obj]')"
+    done
+fi
+
+ok_bool=false
+[ "$ok" = true ] && ok_bool=true
+
+jq -cn \
+    --argjson ok "$ok_bool" \
+    --argjson calls "$calls_json" '
+    ($calls | map(select(.state_code != 7))) as $live |
+    ($live | sort_by(.priority) | .[0]) as $p |
+    {ok: $ok,
+     active: ($p != null),
+     path: ($p.path // ""),
+     state: ($p.state // ""),
+     state_code: ($p.state_code // -1),
+     direction: ($p.direction // ""),
+     direction_code: ($p.direction_code // -1),
+     number: ($p.number // ""),
+     calls: $calls}'

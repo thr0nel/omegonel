@@ -110,6 +110,15 @@ stdbuf -oL -eL dbus-monitor --system \
 				else
 					active_calls["$path"]=1
 				fi
+				# Входящий звонок (ringing-in, state=3): автоматически показать
+				# портретный оверлей звонилки Quickshell (MMStateChanged 3 = ringing-in).
+				if [ "$new" -eq 3 ]; then
+					log "incoming call (ringing-in): opening dialer overlay"
+					mkdir -p "$HOME/.cache/dialer"
+					nohup env XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/1000}" \
+						"$HOME/.local/bin/dialer" open \
+						>>"$HOME/.cache/dialer/watcher.log" 2>&1 </dev/null &
+				fi
 				apply_calls_state
 				path=""
 				vals=()

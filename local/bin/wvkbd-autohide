@@ -1,0 +1,319 @@
+#!/usr/bin/env bash
+# ============================================================================
+#  wvkbd-autohide — автоскрытие экранной клавиатуры wvkbd при подключении
+#  внешней физической клавиатуры (Bluetooth / USB) и восстановление при её
+#  отключении.
+# ============================================================================
+#  Использование:
+#      wvkbd-autohide                 разово проверить/применить состояние
+#      wvkbd-autohide --watch         слушать udev и реагировать на hotplug
+#      wvkbd-autohide --print-devices показать найденные внешние клавиатуры
+#      wvkbd-autohide --dry-run       только показать, что было бы сделано
+#      wvkbd-autohide --verbose       подробный лог
+#
+#  Логика:
+#    * внешняя клавиатура есть  -> остановить wvkbd (если запущен) и запомнить
+#                                  в runtime-файле, что скрыли именно мы;
+#    * внешней клавиатуры нет   -> если мы ранее скрыли wvkbd, запустить его
+#                                  обратно; если wvkbd не был запущен — не трогать.
+#  Внешняя клавиатура определяется по /sys/class/input/event*:
+#    - интерфейс не uinput (/devices/virtual/input/ исключён; Bluetooth UHID
+#      /devices/virtual/misc/uhid/ НЕ исключается);
+#    - шина USB (0003), Bluetooth (0005) или i8048 (0011);
+#    - в capabilities/key присутствуют KEY_A (код 30) и KEY_SPACE (код 57),
+#      что отсекает кнопки громкости/power/гарнитуру/touch2pointer.
+# ============================================================================
+
+set -uo pipefail
+
+HOME="${HOME:-/home/thronel}"
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/omegonel/mobile.conf"
+SYSFS_INPUT="${WVKBD_AUTOHIDE_SYSFS:-/sys/class/input}"
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/1000}"
+STATE_FILE="${WVKBD_AUTOHIDE_STATE:-$RUNTIME_DIR/wvkbd-autohide.hidden}"
+LOCK_FILE="${WVKBD_AUTOHIDE_LOCK:-$RUNTIME_DIR/wvkbd-autohide.lock}"
+PROC_NAMES="wvkbd-mobintl wvkbd"
+
+MODE="check"
+VERBOSE=0
+DRY_RUN=0
+
+log() {
+    printf 'wvkbd-autohide: %s\n' "$*" >&2
+}
+
+vlog() {
+    [ "$VERBOSE" -eq 1 ] && log "$*"
+    return 0
+}
+
+# --- имя процесса wvkbd ------------------------------------------------------
+wvkbd_running() {
+    local n
+    for n in $PROC_NAMES; do
+        if pgrep -x "$n" >/dev/null 2>&1; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# --- определение внешней клавиатуры -----------------------------------------
+# Проверяет, что в hex-битмапе capabilities/key взведены KEY_A и KEY_SPACE.
+caps_is_keyboard() {
+    local caps="$1" w0
+    # Последнее слово битмапа — биты 0..63 (самые младшие keycode).
+    w0="${caps##* }"
+    [ -n "$w0" ] || return 1
+    [[ "$w0" =~ ^[0-9a-fA-F]+$ ]] || return 1
+    # Отбрасываем старший nibble (биты 60..63), чтобы не переполнить signed 64-bit.
+    if [ "${#w0}" -gt 15 ]; then
+        w0="${w0: -15}"
+    fi
+    (( ((16#$w0 >> 30) & 1) == 1 )) || return 1   # KEY_A (30)
+    (( ((16#$w0 >> 57) & 1) == 1 )) || return 1   # KEY_SPACE (57)
+    return 0
+}
+
+list_external_keyboards() {
+    local ev real name bus caps
+    for ev in "$SYSFS_INPUT"/event*; do
+        [ -e "$ev" ] || continue
+        real="$(readlink -f "$ev" 2>/dev/null || true)"
+        # uinput (touch2pointer и пр.) — виртуальный ввод, не считаем.
+        # Bluetooth UHID лежит в /devices/virtual/misc/uhid/..., его НЕ отсекаем.
+        case "$real" in
+            */virtual/input/*) continue ;;
+        esac
+        name="$(cat "$ev/device/name" 2>/dev/null || true)"
+        case "$name" in
+            *wvkbd*|*touch2pointer*|*Volume\ keys*|*pm8941_pwrkey*|*Headset*|*Alert\ slider*|*Hall\ effect*) continue ;;
+        esac
+        bus="$(cat "$ev/device/id/bustype" 2>/dev/null || true)"
+        case "$bus" in
+            0003|0005|0011) ;;   # USB, Bluetooth, i8048
+            *) continue ;;
+        esac
+        caps="$(cat "$ev/device/capabilities/key" 2>/dev/null || true)"
+        caps_is_keyboard "$caps" || continue
+        printf '%s\t%s\t%s\n' "$(basename "$ev")" "$bus" "$name"
+    done
+}
+
+has_external_keyboard() {
+    [ -n "$(list_external_keyboards)" ]
+}
+
+# --- запуск / остановка wvkbd ------------------------------------------------
+osk_params() {
+    OSK_BIN="${WVKBD_BIN:-$HOME/.local/bin/wvkbd-mobintl}"
+    OSK_HEIGHT="${WVKBD_HEIGHT:-300}"
+    OSK_LANDSCAPE_HEIGHT="${WVKBD_LANDSCAPE_HEIGHT:-340}"
+    if [ -r "$CONF" ]; then
+        # shellcheck disable=SC1090
+        . "$CONF"
+    fi
+    [ -x "$OSK_BIN" ] || OSK_BIN="$(command -v wvkbd-mobintl 2>/dev/null || true)"
+    [ -n "$OSK_BIN" ] || OSK_BIN="$(command -v wvkbd 2>/dev/null || true)"
+}
+
+stop_osk() {
+    if ! wvkbd_running; then
+        vlog "wvkbd не запущен — останавливать нечего"
+        return 0
+    fi
+    if [ "$DRY_RUN" -eq 1 ]; then
+        log "dry-run: остановил бы wvkbd"
+        return 0
+    fi
+    local n
+    for n in $PROC_NAMES; do
+        pkill -x "$n" 2>/dev/null || true
+    done
+    # Подождать до 1 с, затем добить при необходимости
+    local i=0
+    while [ "$i" -lt 10 ] && wvkbd_running; do
+        sleep 0.1
+        i=$((i + 1))
+    done
+    if wvkbd_running; then
+        for n in $PROC_NAMES; do
+            pkill -9 -x "$n" 2>/dev/null || true
+        done
+    fi
+    log "wvkbd остановлен (подключена внешняя клавиатура)"
+}
+
+start_osk() {
+    if wvkbd_running; then
+        vlog "wvkbd уже запущен — второй не запускаю"
+        return 0
+    fi
+    osk_params
+    if [ -z "$OSK_BIN" ] || [ ! -x "$OSK_BIN" ]; then
+        log "бинарник wvkbd не найден — пропускаю запуск"
+        return 1
+    fi
+    if [ "$DRY_RUN" -eq 1 ]; then
+        log "dry-run: запустил бы $OSK_BIN -H $OSK_HEIGHT -L $OSK_LANDSCAPE_HEIGHT --no-popup"
+        return 0
+    fi
+    export XDG_RUNTIME_DIR="$RUNTIME_DIR"
+    export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-1}"
+    if [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && [ -d "$RUNTIME_DIR/hypr" ]; then
+        HYPRLAND_INSTANCE_SIGNATURE="$(ls -1 "$RUNTIME_DIR/hypr/" 2>/dev/null | head -1 || true)"
+        export HYPRLAND_INSTANCE_SIGNATURE
+    fi
+    setsid "$OSK_BIN" -H "$OSK_HEIGHT" -L "$OSK_LANDSCAPE_HEIGHT" --no-popup \
+        </dev/null >/dev/null 2>&1 &
+    disown 2>/dev/null || true
+    log "wvkbd запущен обратно (внешняя клавиатура отключена)"
+}
+
+# --- основная идемпотентная проверка ----------------------------------------
+reconcile() {
+    if has_external_keyboard; then
+        if wvkbd_running; then
+            if [ "$DRY_RUN" -eq 0 ]; then
+                mkdir -p "$(dirname "$STATE_FILE")" 2>/dev/null || true
+                printf 'hidden\n' >"$STATE_FILE" 2>/dev/null || true
+            fi
+            stop_osk
+        else
+            vlog "внешняя клавиатура есть, wvkbd уже скрыт"
+        fi
+    else
+        if [ -e "$STATE_FILE" ]; then
+            # Мы сами скрыли wvkbd при подключении клавиатуры — вернём его.
+            if [ "$DRY_RUN" -eq 0 ]; then
+                rm -f "$STATE_FILE"
+            fi
+            start_osk
+        else
+            vlog "внешней клавиатуры нет, wvkbd не трогаем"
+        fi
+    fi
+}
+
+run_locked() {
+    if command -v flock >/dev/null 2>&1; then
+        mkdir -p "$(dirname "$LOCK_FILE")" 2>/dev/null || true
+        exec 9>"$LOCK_FILE" || {
+            reconcile
+            return
+        }
+        if ! flock -w 5 9; then
+            vlog "не удалось взять lock — пропускаю"
+            return 0
+        fi
+    fi
+    reconcile
+}
+
+# --- режим наблюдателя -------------------------------------------------------
+watch_loop() {
+    local pass=()
+    [ "$VERBOSE" -eq 1 ] && pass+=(--verbose)
+    [ "$DRY_RUN" -eq 1 ] && pass+=(--dry-run)
+
+    trap 'cleanup_watch; exit 0' TERM INT
+
+    # Первичная синхронизация при старте сервиса
+    "$0" --check "${pass[@]}" || true
+
+    if command -v udevadm >/dev/null 2>&1; then
+        local fifo="$RUNTIME_DIR/wvkbd-autohide.fifo"
+        rm -f "$fifo"
+        mkdir -p "$RUNTIME_DIR" 2>/dev/null || true
+        if mkfifo "$fifo" 2>/dev/null; then
+            exec 3<>"$fifo"
+            setsid udevadm monitor --subsystem-match=input --udev >"$fifo" 2>/dev/null &
+            UDEV_PID=$!
+            FIFO_PATH="$fifo"
+            log "слушаю udev (input), pid=$UDEV_PID"
+            local line rc
+            while :; do
+                if IFS= read -r -t 15 line <&3; then
+                    # Реагируем только на строки событий вида add@/devices/...
+                    # (баннеры udevadm monitor и пустые строки пропускаем).
+                    case "$line" in
+                        *@*) ;;
+                        *) continue ;;
+                    esac
+                    # Событие add/remove/change/bind/unbind — дать udev/ядру
+                    # ~0.3 с на регистрацию /sys и применить.
+                    sleep 0.3
+                    "$0" --check "${pass[@]}" || true
+                else
+                    rc=$?
+                    if [ "$rc" -le 128 ]; then
+                        break
+                    fi
+                    # Таймаут: периодическая страховочная проверка
+                    "$0" --check "${pass[@]}" || true
+                fi
+            done
+        fi
+        cleanup_watch
+    fi
+
+    # Fallback без udevadm: опрос раз в 3 секунды
+    log "udevadm недоступен — опрашиваю $SYSFS_INPUT раз в 3 с"
+    local prev="" cur
+    while :; do
+        cur="$(ls -1 "$SYSFS_INPUT" 2>/dev/null | tr '\n' ' ')"
+        if [ "$cur" != "$prev" ]; then
+            prev="$cur"
+            "$0" --check "${pass[@]}" || true
+        fi
+        sleep 3
+    done
+}
+
+cleanup_watch() {
+    if [ -n "${UDEV_PID:-}" ]; then
+        kill "$UDEV_PID" 2>/dev/null || true
+        kill -- "-$UDEV_PID" 2>/dev/null || true
+        wait "$UDEV_PID" 2>/dev/null || true
+        UDEV_PID=""
+    fi
+    if [ -n "${FIFO_PATH:-}" ]; then
+        exec 3>&- 2>/dev/null || true
+        rm -f "$FIFO_PATH" 2>/dev/null || true
+        FIFO_PATH=""
+    fi
+}
+
+usage() {
+    sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --watch) MODE="watch" ;;
+        --check) MODE="check" ;;
+        --print-devices) MODE="devices" ;;
+        --dry-run) DRY_RUN=1 ;;
+        --verbose|-v) VERBOSE=1 ;;
+        -h|--help) usage; exit 0 ;;
+        *) log "неизвестный аргумент: $1"; exit 2 ;;
+    esac
+    shift
+done
+
+case "$MODE" in
+    devices)
+        list_external_keyboards
+        if has_external_keyboard; then
+            echo "external_keyboard=yes"
+        else
+            echo "external_keyboard=no"
+        fi
+        ;;
+    watch)
+        watch_loop
+        ;;
+    check)
+        run_locked
+        ;;
+esac

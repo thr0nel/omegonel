@@ -128,7 +128,12 @@ mem_used="$(printf '%d.%d' $((mem_used_t10 / 10)) $((mem_used_t10 % 10)))"
 mem_total_gib="$(printf '%d.%d' $((mem_total_t10 / 10)) $((mem_total_t10 % 10)))"
 
 # ---------------------------------------------------------- TEMPERATURE -----
+# Основной источник на SDM845 (kupfer) — hwmon-сенсоры ядер/кластеров
+# (cpu0_thermal..cpu7_thermal, cluster0_thermal, cluster1_thermal).
+# Берём максимум по CPU-зонам. На десктопе (k10temp/coretemp/zenpower) —
+# первый подходящий сенсор, как и раньше.
 temp=""
+temp_raw=""
 for hw in /sys/class/hwmon/hwmon*; do
     [ -e "$hw" ] || continue
     hw_name=""
@@ -138,18 +143,48 @@ for hw in /sys/class/hwmon/hwmon*; do
             if [ -r "$hw/temp1_input" ]; then
                 t=""
                 read -r t < "$hw/temp1_input" 2>/dev/null || t=""
-                if [ -n "$t" ]; then
+                if [[ "$t" =~ ^-?[0-9]+$ ]]; then
                     temp=$((t / 1000))
                     break
                 fi
             fi
             ;;
+        cpu[0-9]_thermal | cpu[0-9][0-9]_thermal | cluster[0-9]_thermal)
+            if [ -r "$hw/temp1_input" ]; then
+                read -r t < "$hw/temp1_input" 2>/dev/null || t=""
+                if [[ "$t" =~ ^[0-9]+$ ]] && { [ -z "$temp_raw" ] || [ "$t" -gt "$temp_raw" ]; }; then
+                    temp_raw="$t"
+                fi
+            fi
+            ;;
     esac
 done
+if [ -z "$temp" ] && [ -n "$temp_raw" ]; then
+    temp=$((temp_raw / 1000))
+fi
+# Резерв: /sys/class/thermal — максимум по CPU/кластерным зонам
+if [ -z "$temp" ]; then
+    for tz in /sys/class/thermal/thermal_zone*; do
+        [ -r "$tz/type" ] || continue
+        read -r tz_type < "$tz/type" 2>/dev/null || continue
+        case "$tz_type" in
+            cpu[0-9]*-thermal | cpu[0-9][0-9]*-thermal | cluster[0-9]*-thermal)
+                [ -r "$tz/temp" ] || continue
+                read -r t < "$tz/temp" 2>/dev/null || t=""
+                if [[ "$t" =~ ^[0-9]+$ ]] && { [ -z "$temp_raw" ] || [ "$t" -gt "$temp_raw" ]; }; then
+                    temp_raw="$t"
+                fi
+                ;;
+        esac
+    done
+    if [ -n "$temp_raw" ]; then
+        temp=$((temp_raw / 1000))
+    fi
+fi
 # Резервный вариант на случай нестандартного имени сенсора
 if [ -z "$temp" ] && [ -r /sys/class/hwmon/hwmon5/temp1_input ]; then
     read -r t < /sys/class/hwmon/hwmon5/temp1_input 2>/dev/null || t=""
-    [ -n "$t" ] && temp=$((t / 1000))
+    [[ "$t" =~ ^-?[0-9]+$ ]] && temp=$((t / 1000))
 fi
 [ -n "$temp" ] || temp="--"
 

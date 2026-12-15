@@ -1,0 +1,7 @@
+[Unit]
+Description=Persist system clock to RTC when NTP-synchronized
+ConditionPathExists=/dev/rtc0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/kupfer-rtc-sync.sh

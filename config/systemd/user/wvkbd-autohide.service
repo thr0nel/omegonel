@@ -1,0 +1,19 @@
+[Unit]
+Description=Auto-hide wvkbd on-screen keyboard when external keyboard is connected
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=WAYLAND_DISPLAY=wayland-1
+ExecStart=%h/.local/bin/wvkbd-autohide --watch
+Restart=always
+RestartSec=2
+# wvkbd запускается из скрипта отдельной сессией (setsid); при рестарте
+# самого watcher-сервиса не убивать дочерний wvkbd.
+KillMode=process
+TimeoutStopSec=3
+
+[Install]
+WantedBy=default.target

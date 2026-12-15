@@ -1,0 +1,12 @@
+#!/bin/sh
+# Kupfer: restart timesyncd right after resume so it re-contacts NTP promptly,
+# and try to persist sane system time to RTC (works only if RTC writable).
+case "$1" in
+  post)
+    systemctl try-restart systemd-timesyncd.service >/dev/null 2>&1 || true
+    y=$(date +%Y 2>/dev/null || echo 0)
+    if [ "$y" -ge 2020 ] 2>/dev/null; then
+      /usr/bin/hwclock --systohc >/dev/null 2>&1 || true
+    fi
+    ;;
+esac

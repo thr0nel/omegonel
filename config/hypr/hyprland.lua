@@ -91,8 +91,9 @@ hl.on("hyprland.start", function()
 		hl.exec_cmd("sleep 1; exec hyprlock --immediate-render")
 	end
 	hl.exec_cmd("waybar")
-	-- GNOME Calls в фоновом режиме (демон для входящих звонков, без окна)
-	hl.exec_cmd("flatpak run org.gnome.Calls --gapplication-service")
+	hl.exec_cmd("hypridle")
+	-- Входящие звонки: пользовательский watcher call-profile-switch сам
+	-- поднимает оверлей ~/.local/bin/dialer open при состоянии ringing-in
 	-- OnePlus Alert Slider: позиции 0/1/2 -> рабочие столы 1/2/3
 	if is_mobile then
 		hl.exec_cmd(home .. "/.local/bin/alert-slider.py")
@@ -152,11 +153,12 @@ hl.env("SHELL", "/usr/bin/zsh")
 hl.config({
 	input = {
 		kb_layout = "us,ru",
+		kb_variant = ",",
 		kb_options = "grp:alt_shift_toggle",
 		follow_mouse = 1,
 		sensitivity = 0.5,
 		touchpad = {
-			natural_scroll = false,
+			natural_scroll = true,
 			tap_to_click = true,
 			-- Ноутбучные тачпады: клик двумя пальцами не должен вставлять
 			-- буфер, а прокрутка остаётся двухпальцевой.
@@ -257,6 +259,8 @@ hl.config({
 		disable_hyprland_logo = true,
 		disable_splash_rendering = true,
 		middle_click_paste = false,
+		key_press_enables_dpms = true,
+		mouse_move_enables_dpms = true,
 	},
 })
 
@@ -386,7 +390,7 @@ end)
 
 -- Музыка: Mod + M — свернуть/развернуть специальный стол music
 hl.bind(mainMod .. " + M", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hypr/scripts/toggle_music.sh"))
--- Звонилка в портретной ориентации (вложенный Weston + GNOME Calls), toggle
+-- Звонилка: нативный портретный QML-оверлей Quickshell (qs -c dialer), toggle
 hl.bind(mainMod .. " + D", hl.dsp.exec_cmd(home .. "/.local/bin/dialer"))
 
 -- Музыка: Mod + S — субтитры текущего трека (LRCLIB; если текста нет —
@@ -530,14 +534,8 @@ hl.window_rule({
 	opacity = 0.65,
 })
 
--- GNOME Calls в портрете: вложенный Weston (окно "Weston Compositor") — на весь экран.
--- Звонилка внутри повёрнута на 90° (см. ~/.config/weston/calls.ini и ~/.local/bin/dialer).
-hl.window_rule({
-	name = "calls-weston-fullscreen",
-	match = { title = "^(Weston Compositor.*)$" },
-	fullscreen = true,
-})
-
+-- Звонилка — это layer-shell оверлей Quickshell (namespace "dialer"),
+-- поэтому window_rule/fullscreen для неё не нужен.
 -- ----------------------------------------------------------------------------
 -- 11. СЕССИЯ
 -- ----------------------------------------------------------------------------
