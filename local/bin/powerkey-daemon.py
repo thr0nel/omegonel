@@ -71,6 +71,18 @@ def drain(fd, max_events: int = 128) -> None:
             return
 
 
+def has_active_call() -> bool:
+    """True, если есть активный вызов (чтобы не суспендить во время разговора)."""
+    try:
+        out = subprocess.run(
+            ["mmcli", "-m", "0", "--voice-list-calls"],
+            capture_output=True, text=True, timeout=3,
+        )
+        return "/org/freedesktop/ModemManager1/Call/" in out.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def main() -> int:
     try:
         fd = os.open(DEV, os.O_RDONLY)
@@ -125,6 +137,10 @@ def main() -> int:
                 f"ignoring repeated power press (suspend cooldown, "
                 f"{elapsed:.1f}s < {SUSPEND_COOLDOWN_SEC:.0f}s)"
             )
+            continue
+
+        if has_active_call():
+            log("ignoring power press (active call)")
             continue
 
         write_suspend_lock()
