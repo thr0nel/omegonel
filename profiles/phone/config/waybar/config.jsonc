@@ -1,0 +1,101 @@
+// Лёгкий Waybar для телефона (aarch64 / Adreno).
+// Оверлей поверх ядра config/waybar/config.jsonc: стили те же.
+// Убраны тяжёлые модули: sysinfo (опрос bash каждые 2 с), mpris
+// (playerctl каждую секунду), battery (батарея телефона не отдаёт
+// корректный capacity), power-profiles-daemon. Интервалы остальных
+// модулей увеличены — на телефоне каждый лишний запуск скрипта = нагрев.
+{
+    "layer": "top",
+    "position": "top",
+    "height": 46,
+    "exclusive": true,
+    "spacing": 10,
+    "margin-top": 6,
+    "margin-left": 26,
+    "margin-right": 26,
+    "reload_style_on_change": true,
+
+    "modules-left": ["custom/clock", "custom/lang"],
+    "modules-center": ["custom/notifications", "ext/workspaces", "custom/audio_toggle"],
+    "modules-right": ["pulseaudio", "custom/modem", "custom/control"],
+
+    // Часы: bash встроенным printf, обновление раз в секунду.
+    "custom/clock": {
+        "exec": "~/.config/waybar/scripts/clock_pill.sh",
+        "return-type": "json",
+        "interval": 1,
+        "format": "{}",
+        "on-click": "qs ipc -c desktop call calendar toggle"
+    },
+
+    // Раскладка: lang.py, интервал опроса поднят через OMEGONEL_LANG_POLL=1
+    // (выставляется в hyprland.lua для is_mobile).
+    "custom/lang": {
+        "exec": "~/.config/waybar/scripts/lang.py",
+        "return-type": "json",
+        "format": "{}",
+        "tooltip": false,
+        "on-click": "~/.config/waybar/scripts/lang.py toggle"
+    },
+
+    // Уведомления: чтение файла состояния, сигнал 9 приходит сразу из Quickshell.
+    "custom/notifications": {
+        "exec": "~/.config/waybar/scripts/notifications.sh",
+        "return-type": "json",
+        "interval": 5,
+        "signal": 9,
+        "format": "{}",
+        "tooltip": false,
+        "on-click": "qs ipc -c desktop call notifications toggle",
+        "on-click-right": "qs ipc -c desktop call notifications clear"
+    },
+
+    "ext/workspaces": {
+        "format": "{name}",
+        "on-click": "activate",
+        "sort-by": "id"
+    },
+
+    // Вывод звука: меняется только по клику — 15 секунд более чем достаточно.
+    "custom/audio_toggle": {
+        "exec": "~/.config/waybar/toggle_audio.zsh",
+        "format": "{}",
+        "interval": 15,
+        "signal": 5,
+        "on-click": "~/.config/waybar/toggle_audio.zsh toggle",
+        "tooltip": false
+    },
+
+    // Громкость: встроенный модуль Waybar, обновляется по событиям PipeWire.
+    "pulseaudio": {
+        "format": "{icon}  {volume}%",
+        "format-muted": "Muted",
+        "format-icons": {
+            "default": ["", "", ""]
+        },
+        "tooltip": false,
+        "on-click": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
+        "on-click-right": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
+    },
+
+    // Сотовая связь: опрос раз в 15 с (mmcli + nmcli — не бесплатно).
+    "custom/modem": {
+        "exec": "~/.config/waybar/scripts/modem.sh",
+        "return-type": "json",
+        "interval": 15,
+        "signal": 10,
+        "format": "{}",
+        "tooltip": true,
+        "hide-empty-text": true,
+        "on-click": "qs ipc -c desktop call control toggle",
+        "on-click-right": "qs ipc -c desktop call control toggle"
+    },
+
+    // Центр управления: сеть, яркость, вывод звука и питание.
+    "custom/control": {
+        "format": "󰮫",
+        "tooltip": false,
+        "on-click": "qs ipc -c desktop call control toggle",
+        "on-click-right": "qs ipc -c desktop call control toggle"
+    }
+}

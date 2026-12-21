@@ -33,7 +33,18 @@ from pathlib import Path
 
 # 0.5 с достаточно, чтобы смена раскладки/Caps Lock ощущалась мгновенно,
 # но вдвое снижает число пробуждений процесса (он висит в фоне всегда).
-POLL_INTERVAL = 0.5  # секунд между проверками раскладки
+# На телефоне hyprland.lua выставляет OMEGONEL_LANG_POLL=1 — скрипт будит
+# процессор вдвое реже, а задержка смены раскладки незаметна.
+def _poll_interval() -> float:
+    raw = os.environ.get("OMEGONEL_LANG_POLL", "")
+    try:
+        value = float(raw)
+    except ValueError:
+        return 0.5
+    return value if 0.25 <= value <= 10 else 0.5
+
+
+POLL_INTERVAL = _poll_interval()  # секунд между проверками раскладки
 
 # Состояние для оверлея поверх полноэкранных окон.
 STATE_FILE = (

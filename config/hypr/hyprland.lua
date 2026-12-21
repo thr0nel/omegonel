@@ -155,6 +155,10 @@ hl.env("QT_QPA_PLATFORMTHEME", "qt5ct")
 hl.env("MOZ_ENABLE_WAYLAND", "1")
 -- Логин-шелл в /etc/passwd всё ещё bash; терминалы и приложения должны видеть zsh
 hl.env("SHELL", "/usr/bin/zsh")
+-- На телефоне lang.py опрашивает раскладку раз в секунду, а не дважды.
+if is_mobile then
+	hl.env("OMEGONEL_LANG_POLL", "1")
+end
 
 -- ----------------------------------------------------------------------------
 -- 5. ВВОД (клавиатура, мышь, тачпад)
