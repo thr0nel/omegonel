@@ -298,8 +298,8 @@ case "$cmd" in
         ;;
     wvkbd-build|build-wvkbd)
         need_repo
-        script="$REPO/scripts/build-wvkbd-mobile.sh"
-        [[ -x "$script" ]] || die "scripts/build-wvkbd-mobile.sh не найден"
+        script="$REPO/profiles/phone/scripts/build-wvkbd-mobile.sh"
+        [[ -x "$script" ]] || die "profiles/phone/scripts/build-wvkbd-mobile.sh не найден"
         exec bash "$script" "$@"
         ;;
     touchpad|touch)

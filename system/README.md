@@ -6,6 +6,9 @@
 Не копируйте `fstab.txt`, `grub-default.txt`, `kernel-cmdline.txt` на новое
 железо без правки: UUID, разделы и параметры ядра там другие.
 
+Телефонные срезы (`81voltd`, ModemManager, logind, udev, RTC, polkit) лежат
+в `profiles/phone/system/` — они относятся к профилю, а не к этой машине.
+
 Для любой новой машины (десктоп, ноутбук, ASUS):
 
 * профиль железа — `omegonel hardware`;

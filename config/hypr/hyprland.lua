@@ -84,8 +84,19 @@ end
 -- ----------------------------------------------------------------------------
 
 hl.on("hyprland.start", function()
-	-- hyprlock отключён: крашится на Adreno (красный экран смерти Hyprland),
-	-- поэтому ни автологин, ни idle (hypridle) не используют блокировку экрана.
+	-- Блокировка экрана: hyprlock крашится на Adreno, поэтому телефонный профиль
+	-- её не использует (там только гашение экрана, см.
+	-- profiles/phone/config/hypr/hypridle.conf). На десктопе и ноутбуке —
+	-- обычные hypridle + hyprlock.
+	-- Автологин SDDM (файл создаёт `install.sh --with-autologin`) входит в
+	-- сессию без пароля, поэтому сразу показываем экран блокировки.
+	-- Небольшая задержка — чтобы композитор успел поднять сокеты и столы.
+	if not is_mobile then
+		if file_exists("/etc/sddm.conf.d/10-autologin.conf") then
+			hl.exec_cmd("sleep 1; exec hyprlock --immediate-render")
+		end
+		hl.exec_cmd("hypridle")
+	end
 	hl.exec_cmd("waybar")
 	-- Входящие звонки: пользовательский watcher call-profile-switch сам
 	-- поднимает оверлей ~/.local/bin/dialer open при состоянии ringing-in

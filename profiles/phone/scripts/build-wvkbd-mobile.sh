@@ -6,7 +6,7 @@
 #  special). Скрипт скачивает пинованную версию, добавляет "Win" в
 #  keys_full/keys_landscape, собирает и ставит /usr/bin/wvkbd-mobintl.
 #
-#  Запуск:  omegonel wvkbd-build   (или ./scripts/build-wvkbd-mobile.sh)
+#  Запуск:  omegonel wvkbd-build   (или ./profiles/phone/scripts/build-wvkbd-mobile.sh)
 # ============================================================================
 set -euo pipefail
 

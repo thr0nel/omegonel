@@ -55,8 +55,9 @@ omegonel/
 
 `system/` — снимки старой машины (fstab, GRUB, cmdline, udev, plymouth, zram).
 Установщик их не применяет: только читает отдельные файлы (`omegonel-fanctl`,
-`zram-generator.conf`, `touch2pointer.service` и т.п.). Не копируйте их на
-новое железо целиком.
+`zram-generator.conf` и т.п.). Не копируйте их на новое железо целиком.
+Телефонные срезы (`81voltd`, ModemManager, logind, udev, RTC, polkit,
+`touch2pointer.service`) — в `profiles/phone/system/`.
 
 ## Документация
 

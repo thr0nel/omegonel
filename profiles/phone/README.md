@@ -1,8 +1,19 @@
 # Мобильный профиль (aarch64 / телефоны)
 
 Rice умеет работать на телефоне с mainline-ядром (проверено на OnePlus 6T,
-Arch Linux ARM + Hyprland 0.57). Мобильная ветка включается автоматически
-при `uname -m` = `aarch64`/`arm64`.
+Arch Linux ARM + Hyprland 0.57). Профиль включается автоматически при
+`uname -m` = `aarch64`/`arm64`; ядро rice (тема, Waybar, Quickshell, команды)
+остаётся общим.
+
+Всё телефонное лежит в `profiles/phone/`:
+
+| Путь | Что |
+|---|---|
+| `profile.sh` | хуки установщика: фильтр пакетов, отказ от GPU-драйверов, донастройка |
+| `config/` | оверлей на `~/.config`: `quickshell/dialer`, `weston`, user-юниты, `hypridle.conf` |
+| `local/bin/` | звонилка, модем, OSK, Power, стрим (`stream-pc`) |
+| `system/` | root-часть: `81voltd`, ModemManager, logind, udev, polkit, RTC |
+| `scripts/` | `mobile-setup.sh`, `build-wvkbd-mobile.sh`, `kupfer-rtc-sync.sh` |
 
 ## Что делает установщик на телефоне
 
@@ -17,7 +28,7 @@ Arch Linux ARM + Hyprland 0.57). Мобильная ветка включает�
 * не ставит GPU/CPU-драйверы AMD/Intel/NVIDIA;
 * `gen-monitors.sh` по умолчанию пишет `scale = 1.5` и `transform = 3`
   (переопределяется `OMEGONEL_MOBILE_TRANSFORM=0..7`);
-* запускает `scripts/mobile-setup.sh` — автологин, `seatd`, `touch2pointer`.
+* запускает `profiles/phone/scripts/mobile-setup.sh` — автологин, `seatd`, `touch2pointer`.
 
 ## Ручные шаги
 
@@ -64,7 +75,7 @@ Arch Linux ARM + Hyprland 0.57). Мобильная ветка включает�
 ## Экранная клавиатура (wvkbd + Win)
 
 По умолчанию — кастомная сборка `wvkbd` (`~/.local/bin/wvkbd-mobintl`),
-которую собирает `scripts/build-wvkbd-mobile.sh`: верхний ряд
+которую собирает `profiles/phone/scripts/build-wvkbd-mobile.sh`: верхний ряд
 `CTRL ESC ⇥ ↑ ↓ ← → Home Win`, цифровой ряд, высота 340 px в landscape,
 серые модификаторы и синий Enter. Volume Up показывает и прячет её.
 
@@ -114,9 +125,9 @@ Volume Up будет переключать видимость squeekboard че�
 * **быстрый сон**: `InhibitDelayMaxSec=1` в logind — Power отправляет в сон
   за ~1 с, а не 3–4 с, пока NetworkManager/ModemManager/UPower отпускают
   delay-инхибиторы;
-* **bootmac**: udev-правило для `hci0` перекрыто (`system/udev/`), потому что
-  `bootmac` в `RUN+=` мог висеть до 3 минут и задерживать загрузку; MAC
-  ставит `bootmac-bluetooth.service` с таймаутом 20 с;
+* **bootmac**: udev-правило для `hci0` перекрыто (`profiles/phone/system/udev/`),
+  потому что `bootmac` в `RUN+=` мог висеть до 3 минут и задерживать загрузку;
+  MAC ставит `bootmac-bluetooth.service` с таймаутом 20 с;
 * отключены `NetworkManager-wait-online.service` и `haveged.service`
   (загрузка и энтропия ядра).
 
@@ -124,4 +135,4 @@ Volume Up будет переключать видимость squeekboard че�
 
 Steam-игры без эмуляции проще всего стримить с ПК (Sunshine + Moonlight).
 Настройка хоста, пейринг, виртуальный выход под 19.5:9 и запуск через
-`stream-pc` — в [STREAMING.md](STREAMING.md).
+`stream-pc` — в [STREAMING.md](../docs/STREAMING.md).

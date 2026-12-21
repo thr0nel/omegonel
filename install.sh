@@ -1232,21 +1232,15 @@ read_list() {
     grep -vE '^[[:space:]]*(#|$)' "$file" | sed 's/[[:space:]]*$//'
 }
 
-install_official() {
-    local file="$1"
-    [[ -f "$file" ]] || return 0
-    mapfile -t pkgs < <(read_list "$file")
+install_pkg_list() {
+    local label="$1"
+    shift
+    local -a pkgs=("$@")
+    mapfile -t pkgs < <(dedupe_words "${pkgs[@]}")
     (( ${#pkgs[@]} )) || return 0
-
-    # Профиль может отфильтровать пакеты и добавить свои (см. profiles/<имя>/profile.sh).
-    if profile_hook profile_filter_packages; then
-        mapfile -t pkgs < <(profile_filter_packages "${pkgs[@]}")
-    fi
-
-    say "Официальные пакеты: $(basename "$file") (${#pkgs[@]})"
+    say "$label (${#pkgs[@]})"
     printf '  %s\n' "${pkgs[*]}"
-    if (( ! ASSUME_YES )) && \
-       ! ui_confirm "Установить $(basename "$file") (${#pkgs[@]} пакетов)?" y; then
+    if (( ! ASSUME_YES )) && ! ui_confirm "Установить $label (${#pkgs[@]} пакетов)?" y; then
         warn "Пропущено"
         return 0
     fi
@@ -1259,6 +1253,20 @@ install_official() {
     else
         warn "Часть пакетов не установилась — проверьте вывод выше"
     fi
+}
+
+install_official() {
+    local file="$1"
+    [[ -f "$file" ]] || return 0
+    mapfile -t pkgs < <(read_list "$file")
+    (( ${#pkgs[@]} )) || return 0
+
+    # Профиль может отфильтровать пакеты, которых нет/они не нужны на железе.
+    if profile_hook profile_filter_packages; then
+        mapfile -t pkgs < <(profile_filter_packages "${pkgs[@]}")
+    fi
+
+    install_pkg_list "Официальные пакеты: $(basename "$file")" "${pkgs[@]}"
 }
 
 dedupe_words() {
@@ -1469,6 +1477,11 @@ install_packages() {
     (( DO_PACKAGES )) || { warn "Пакеты пропущены (--no-packages)"; return 0; }
     install_official "$REPO_DIR/packages/rice-deps.txt"
     install_hw_packages
+    if profile_hook profile_packages; then
+        local -a profile_pkgs=()
+        mapfile -t profile_pkgs < <(profile_packages)
+        install_pkg_list "Пакеты профиля $PROFILE" "${profile_pkgs[@]}"
+    fi
     if multilib_enabled; then
         info "multilib включён — 32-битные драйверы добавятся по вендору GPU"
     else

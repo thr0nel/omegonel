@@ -27,7 +27,8 @@ if [[ $EUID -ne 0 ]]; then
     exit 1
 fi
 
-REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PROFILE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO_DIR="$(cd "$PROFILE_DIR/../.." && pwd)"
 HOME_DIR="$(getent passwd "$USER_NAME" | cut -d: -f6)"
 USER_GROUP="$(id -gn "$USER_NAME")"
 
@@ -84,8 +85,8 @@ chown "$USER_NAME:$USER_GROUP" "$BP"
 
 # 4) touchscreen -> mouse
 pacman -Q python-evdev >/dev/null 2>&1 || pacman -S --needed --noconfirm python-evdev
-install -m755 "$REPO_DIR/local/bin/touch2pointer.py" /usr/local/bin/touch2pointer.py
-install -m644 "$REPO_DIR/system/touch2pointer.service" /etc/systemd/system/touch2pointer.service
+install -m755 "$PROFILE_DIR/local/bin/touch2pointer.py" /usr/local/bin/touch2pointer.py
+install -m644 "$PROFILE_DIR/system/touch2pointer.service" /etc/systemd/system/touch2pointer.service
 chmod +x "$HOME_DIR/.local/bin/touch-calibrate.py" 2>/dev/null || true
 systemctl daemon-reload
 systemctl enable --now touch2pointer
@@ -136,11 +137,11 @@ fi
 pacman -Q zram-generator >/dev/null 2>&1 || pacman -S --needed --noconfirm zram-generator
 install -Dm644 "$REPO_DIR/system/zram-generator.conf" /etc/systemd/zram-generator.conf
 install -Dm644 "$REPO_DIR/system/sysctl.d/99-zram.conf" /etc/sysctl.d/99-zram.conf
-install -Dm644 "$REPO_DIR/system/udev/90-bootmac-bluetooth.rules" \
+install -Dm644 "$PROFILE_DIR/system/udev/90-bootmac-bluetooth.rules" \
     /etc/udev/rules.d/90-bootmac-bluetooth.rules
-install -Dm644 "$REPO_DIR/system/systemd/bootmac-bluetooth.service.d/timeout.conf" \
+install -Dm644 "$PROFILE_DIR/system/systemd/bootmac-bluetooth.service.d/timeout.conf" \
     /etc/systemd/system/bootmac-bluetooth.service.d/timeout.conf
-install -Dm644 "$REPO_DIR/system/logind.d/20-omegonel-mobile.conf" \
+install -Dm644 "$PROFILE_DIR/system/logind.d/20-omegonel-mobile.conf" \
     /etc/systemd/logind.conf.d/20-omegonel-mobile.conf
 
 # Ждать online-сеть при загрузке телефону незачем, а энтропию даёт ядро.
