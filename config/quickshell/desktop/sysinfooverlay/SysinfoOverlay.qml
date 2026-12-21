@@ -71,6 +71,20 @@ PanelWindow {
             + root.iconTemp + " " + d.temp + "\u00B0C</span>"
     }
 
+    // Режим таблетки хранится в файле, который пишет sysinfo_toggle.sh.
+    // Пока режим compact — оверлею нечего показывать, и опрос не нужен:
+    // иначе bash + hyprctl/jq запускались каждую секунду вхолостую.
+    readonly property string sysinfoStateDir: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/waybar-sysinfo"
+    readonly property bool fullMode: (modeFile.text || "").trim() === "full"
+
+    FileView {
+        id: modeFile
+
+        path: root.sysinfoStateDir + "/mode"
+        watchChanges: true
+        printErrors: false
+    }
+
     Process {
         id: poll
 
@@ -86,19 +100,28 @@ PanelWindow {
             }
         }
 
-        onRunningChanged: if (!running) retry.restart()
+        onRunningChanged: if (!running && root.fullMode) retry.restart()
     }
 
     Timer {
         id: retry
 
-        // Раз в секунду достаточно и в раскрытом виде. Пока таблетка
-        // свёрнута (обычный режим), это вдвое меньше запусков bash.
+        // Опрос идёт только в раскрытом режиме и только пока оверлею есть
+        // что показать; в compact-режиме таймер стоит.
         interval: 1000
+        running: root.fullMode
         onTriggered: poll.running = true
     }
 
-    Component.onCompleted: poll.running = true
+    onFullModeChanged: {
+        if (root.fullMode)
+            poll.running = true
+    }
+
+    Component.onCompleted: {
+        if (root.fullMode)
+            poll.running = true
+    }
 
     Rectangle {
         id: pill
