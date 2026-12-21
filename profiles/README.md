@@ -38,7 +38,9 @@ profiles/<имя>/
 
 | Функция | Что делает |
 |---|---|
+| `profile_defaults` | значения по умолчанию до меню (`LYRICS_ASR`, `NO_CHSH` и т.п.) |
 | `profile_filter_packages` | фильтрует список официальных пакетов (аргументы → строки на stdout) |
+| `profile_filter_aur_packages` | фильтрует список AUR-пакетов (аргументы → строки на stdout) |
 | `profile_packages` | пакеты, которые нужны только этому профилю |
 | `profile_wants_vendor_packages` | `return 1`, если профилю не нужны драйверы GPU/CPU/Wi-Fi |
 | `profile_post_install` | донастройка после конфигов (root-часть, сервисы, маркеры) |

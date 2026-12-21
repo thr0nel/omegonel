@@ -16,9 +16,38 @@ profile_filter_packages() {
             # sof-firmware — x86-десктопные или конфликтующие пакеты.
             linux|linux-headers|whisper-cpp|rfkill|sddm|uwsm|base|base-devel|alsa-ucm-conf|sof-firmware)
                 continue ;;
+            # Телефону не нужны десктопные тяжёлые/неиспользуемые вещи:
+            # hyprlock — крашится на Adreno и не используется (hypridle
+            # выключен); dunst — дублирует встроенный NotificationServer
+            # Quickshell; cava — аудио-визуализатор из nvim; foot — второй
+            # терминал (рабочий — kitty).
+            hyprlock|dunst|cava|foot)
+                continue ;;
         esac
         printf '%s\n' "$mp"
     done
+}
+
+# AUR-пакеты, которые телефону не нужны: mpvpaper-git — видео-обои,
+# программное декодирование mpv на Adreno — лишний нагрев и батарея.
+profile_filter_aur_packages() {
+    local mp
+    for mp in "$@"; do
+        case "$mp" in
+            mpvpaper-git) continue ;;
+        esac
+        printf '%s\n' "$mp"
+    done
+}
+
+# Значения по умолчанию для телефонного профиля (до меню/выбора приложений).
+profile_defaults() {
+    # Live-субтитры: whisper.cpp на 6 потоках слишком тяжёл для телефона
+    # (нагрев, батарея); включается явно флагом --with-lyrics-asr.
+    if (( ! LYRICS_ASR_SET )); then
+        LYRICS_ASR=0
+        LYRICS_ASR_SET=1
+    fi
 }
 
 # То, что нужно только телефону:

@@ -206,6 +206,11 @@ fi
 detect_profile
 load_profile_hooks
 
+# Профиль может задать значения по умолчанию (до меню и выбора приложений).
+if profile_hook profile_defaults; then
+    profile_defaults
+fi
+
 # На телефоне смена shell на zsh ломает автологин/старт Hyprland из .bash_profile.
 if [[ "$PROFILE" == phone ]] && (( ! NO_CHSH_SET )); then
     NO_CHSH=1
@@ -770,6 +775,8 @@ choose_editor() {
 }
 
 choose_lyrics_asr() {
+    # Явный выбор (флаг или профиль) не переспрашиваем.
+    (( LYRICS_ASR_SET )) && return 0
     if ui_confirm "Скачать модель live-субтитров whisper (≈57 МБ)?" y; then
         LYRICS_ASR=1
     else
@@ -1394,6 +1401,12 @@ install_aur() {
     local file="$1" helper
     [[ -f "$file" ]] || return 0
     mapfile -t pkgs < <(read_list "$file")
+    (( ${#pkgs[@]} )) || return 0
+
+    # Профиль может отфильтровать AUR-пакеты, которые ему не нужны.
+    if profile_hook profile_filter_aur_packages; then
+        mapfile -t pkgs < <(profile_filter_aur_packages "${pkgs[@]}")
+    fi
     (( ${#pkgs[@]} )) || return 0
 
     helper="$(aur_helper)"
