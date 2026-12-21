@@ -114,7 +114,9 @@ hl.on("hyprland.start", function()
 	-- все панели Quickshell одним процессом: уведомления и история,
 	-- громкость, календарь, таблетки нагрузки и раскладки, субтитры музыки
 	hl.exec_cmd("env QS_NO_RELOAD_POPUP=1 qs -n -d -c desktop")
-	hl.exec_cmd("command -v nm-applet >/dev/null && nm-applet")
+	if not is_mobile then
+		hl.exec_cmd("command -v nm-applet >/dev/null && nm-applet")
+	end
 	hl.exec_cmd("command -v wl-paste >/dev/null && wl-paste --type text --watch cliphist store")
 	hl.exec_cmd("command -v wl-paste >/dev/null && wl-paste --type image --watch cliphist store")
 	hl.exec_cmd("sh -c 'for p in /usr/lib/polkit-kde-authentication-agent-1 /usr/lib/polkit-gnome-authentication-agent-1; do [ -x \"$p\" ] && exec \"$p\"; done'")
@@ -126,7 +128,9 @@ hl.on("hyprland.start", function()
 	-- подсветка комплектующих (OpenRGB); безопасно пропускается, если нет openrgb
 	-- Если user-сервис omegonel-openrgb включён, не поднимаем второй сервер:
 	-- systemd сделает это сам, а лишний процесс занял бы порт 6742.
-	hl.exec_cmd("command -v openrgb >/dev/null && { systemctl --user is-enabled --quiet omegonel-openrgb.service 2>/dev/null || pgrep -f 'openrgb --server' >/dev/null || openrgb --server; }")
+	if not is_mobile then
+		hl.exec_cmd("command -v openrgb >/dev/null && { systemctl --user is-enabled --quiet omegonel-openrgb.service 2>/dev/null || pgrep -f 'openrgb --server' >/dev/null || openrgb --server; }")
+	end
 	-- подсветка комплектующих применяется в hyprquickpaper/commands.sh
 	-- командой devicetheming restore (после смены/восстановления обоев)
 end)
@@ -218,34 +222,37 @@ hl.config({
 	},
 	decoration = {
 		rounding = 8,
+		-- На телефоне Adreno тянет композитинг программно/с ограничениями:
+		-- blur и shadow дают заметный нагрев и расход батареи.
 		blur = {
-			enabled = true,
+			enabled = not is_mobile,
 			size = 5,
 			passes = 1,
 			vibrancy = 0.2,
 			-- размывать фон за специальным столом (special:music, Mod+M).
 			-- Фон под ним — это обои и окна обычного стола; без этого они
 			-- просвечивают сквозь отступы вокруг окна музыки неразмытыми.
-			special = true,
+			special = not is_mobile,
 		},
 		shadow = {
-			enabled = true,
+			enabled = not is_mobile,
 			range = 6,
 			render_power = 3,
 		},
 	},
 	animations = {
-		enabled = true,
+		enabled = not is_mobile,
 	},
 })
 
 hl.curve("easeOut", { type = "bezier", points = { { 0.05, 0.9 }, { 0.1, 1.0 } } })
 
-hl.animation({ leaf = "windows", enabled = true, speed = 5, bezier = "easeOut" })
-hl.animation({ leaf = "windowsOut", enabled = true, speed = 5, bezier = "easeOut" })
-hl.animation({ leaf = "border", enabled = true, speed = 5, bezier = "default" })
-hl.animation({ leaf = "fade", enabled = true, speed = 4, bezier = "default" })
-hl.animation({ leaf = "workspaces", enabled = true, speed = 7, bezier = "default", style = "slidefade" })
+local animations_on = not is_mobile
+hl.animation({ leaf = "windows", enabled = animations_on, speed = 5, bezier = "easeOut" })
+hl.animation({ leaf = "windowsOut", enabled = animations_on, speed = 5, bezier = "easeOut" })
+hl.animation({ leaf = "border", enabled = animations_on, speed = 5, bezier = "default" })
+hl.animation({ leaf = "fade", enabled = animations_on, speed = 4, bezier = "default" })
+hl.animation({ leaf = "workspaces", enabled = animations_on, speed = 7, bezier = "default", style = "slidefade" })
 
 -- ----------------------------------------------------------------------------
 -- 7. РАСКЛАДКИ
@@ -267,6 +274,8 @@ hl.config({
 		middle_click_paste = false,
 		key_press_enables_dpms = false,
 		mouse_move_enables_dpms = false,
+		-- VRR на тёплом/батарейном телефоне экономит энергию в простое.
+		vfr = is_mobile,
 	},
 })
 
@@ -452,25 +461,25 @@ hl.bind("XF86AudioMicMute", hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SOURC
 -- 10. ПРАВИЛА ОКОН И СЛОЁВ
 -- ----------------------------------------------------------------------------
 
--- Размытие waybar
-hl.layer_rule({
-	match = { namespace = "waybar" },
-	blur = true,
-	ignore_alpha = 0,
-})
+-- Размытие waybar/rofi/sysinfo-оверлея: только не на телефоне (см. decoration).
+if not is_mobile then
+	hl.layer_rule({
+		match = { namespace = "waybar" },
+		blur = true,
+		ignore_alpha = 0,
+	})
 
--- Размытие rofi
-hl.layer_rule({
-	match = { namespace = "rofi" },
-	blur = true,
-	ignore_alpha = 0.15,
-})
+	hl.layer_rule({
+		match = { namespace = "rofi" },
+		blur = true,
+		ignore_alpha = 0.15,
+	})
 
--- Раскрытая таблетка нагрузки поверх полноэкранных приложений
-hl.layer_rule({
-	match = { namespace = "sysinfo-overlay" },
-	blur = true,
-})
+	hl.layer_rule({
+		match = { namespace = "sysinfo-overlay" },
+		blur = true,
+	})
+end
 
 -- Субтитры музыки: компактная таблетка снизу, как у Waybar
 hl.layer_rule({
@@ -561,7 +570,7 @@ if not ok then
 	print("hyprland-gui not found, skipping (install HyprMod to enable it)")
 end
 
-hl.animation({ leaf = "specialWorkspace", enabled = true, speed = 4, bezier = "default", style = "slidevert" })
+hl.animation({ leaf = "specialWorkspace", enabled = animations_on, speed = 4, bezier = "default", style = "slidevert" })
 
 -- Moonlight: полноэкранный стрим с ПК
 hl.window_rule({
