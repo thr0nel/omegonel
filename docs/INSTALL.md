@@ -60,8 +60,10 @@ cd ~/storage/omegonel
 8. ставит выбранные файловый менеджер и редактор и записывает
    `~/.config/hypr/choices.lua` + `~/.config/omegonel/choices.env`:
    `Super+E` открывает файловый менеджер, `Super+Shift+E` — редактор;
-9. копирует конфиги, `.zshrc`, `starship.toml`, `fastfetch`, все кастомные
-   команды в `~/.local/bin` (конфиги Yazi/Nvim — если выбраны);
+9. копирует конфиги, `.zshrc`, `starship.toml`, `fastfetch` и кастомные
+   команды в `~/.local/bin` (конфиги Yazi/Nvim — если выбраны), затем кладёт
+   оверлей профиля `profiles/<имя>/` — телефонные/ноутбучные файлы появляются
+   только на соответствующей машине;
 10. назначает `zsh` оболочкой входа (`chsh`), если не выбран `--no-chsh`;
 11. ставит обои `AS03.png` и настраивает папку выбора обоев;
 12. генерирует `~/.config/hypr/monitors.lua` из текущей сессии (или
@@ -235,7 +237,8 @@ TG_WS_PROXY_PORT=8888
 
 Обёртка поддерживает два варианта: `tg-ws-proxy-cli` (берёт порт и секрет
 из `secrets.env`) и GUI/tray-сборку `tg-ws-proxy` (AUR `tg-ws-proxy-bin`,
-читает свой `~/.config/TgWsProxy/config.json`).
+читает свой `~/.config/TgWsProxy/config.json`). Сама команда и юнит
+`tg-ws-proxy.service` ставятся телефонным профилем (`profiles/phone/`).
 
 ## 7. Первый вход
 

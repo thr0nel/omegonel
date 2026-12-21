@@ -171,7 +171,7 @@ SDDM входит в сессию без greeter, а `hyprland.lua`, увиде�
 ## Сеть и прокси
 
 * `NetworkManager` + `nm-applet`.
-* `tg-ws-proxy` запускается из Hyprland через обёртку
+* `tg-ws-proxy` (телефонный профиль) запускается через обёртку
   `~/.local/bin/tg-ws-proxy`. Обёртка использует `tg-ws-proxy-cli`
   (секрет/порт из `secrets.env`) или GUI/tray-сборку `tg-ws-proxy`
   (свой `~/.config/TgWsProxy/config.json`).
