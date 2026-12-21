@@ -83,6 +83,7 @@ cd ~/storage/omegonel
 ./install.sh --with-autologin # автологин SDDM + hyprlock после входа
 ./install.sh --no-lyrics-asr # без модели live-субтитров (≈57 МБ)
 ./install.sh --no-hw         # не трогать udev/группы/сервисы оборудования
+./install.sh --profile=phone # профиль железа: desktop|laptop|phone
 ./install.sh --file-manager=dolphin  # yazi|dolphin|nautilus|thunar|pcmanfm|none
 ./install.sh --editor=code           # nvim|code|zed|helix|kate|emacs|none
 ./install.sh --no-chsh       # не делать zsh оболочкой входа
@@ -103,6 +104,7 @@ cd ~/storage/omegonel
 | **Quickshell** | Единый `desktop`: уведомления и история, OSD громкости, календарь, центр управления (сеть, яркость, вывод звука, питание), таблетки нагрузки/раскладки, субтитры музыки + выбор обоев (картинки и видео) |
 | **Яркость** | `monbright` — панель ноутбука через sysfs и внешние мониторы по DDC/CI; ползунок в Waybar и клавиши `XF86MonBrightness*` |
 | **Ноутбук** | батарея и режим **тихий/баланс/производительный** в Waybar, `power-profiles-daemon`, подсветка клавиатуры, тачпад, жесты, `XF86*`-клавиши |
+| **Профили** | `desktop` / `laptop` / `phone`: установщик сам определяет класс машины и кладёт оверлей `profiles/<имя>/` поверх общего ядра |
 | **ASUS** | `asusctl`/`rog-control-center`, `supergfxctl`, `asusd`, лимит заряда, профили, Aura |
 | **Тема** | Единый `theme.jsonc` → Waybar, foot, kitty, starship, cava, fastfetch, dunst, Neovim, подсветка железа |
 | **Сессия** | `hypr-session`: watcher, снимок окон и фоновых процессов, вопрос при входе и восстановление после ребута |

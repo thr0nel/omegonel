@@ -5,8 +5,15 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO_DIR="$REPO"
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 SECRETS_OUT="$REPO/config/omegonel/secrets.env"
+
+# Профиль железа: что принадлежит профилю, а что общему ядру.
+# shellcheck source=/dev/null
+. "$REPO/scripts/lib-profile.sh"
+detect_profile
+load_profile_hooks
 
 say() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 ok()  { printf '  \033[1;32m✓\033[0m %s\n' "$*"; }
@@ -55,7 +62,13 @@ chmod 600 "$SECRETS_OUT"
 ok "секреты → config/omegonel/secrets.env (игнорируется git)"
 
 # --- конфиги --------------------------------------------------------------
-say "Копирование конфигов"
+say "Копирование конфигов (профиль: $PROFILE)"
+# Файлы оверлея профиля не должны попадать в общее ядро config/.
+profile_cfg_excludes=()
+while IFS= read -r rel; do
+    profile_cfg_excludes+=("--exclude=$rel")
+done < <(profile_rel_list config)
+
 for d in hypr waybar quickshell foot kitty rofi dunst wlogout fastfetch cava yazi nvim \
          gtk-3.0 gtk-4.0 nwg-look hypr-session-restore autostart OpenRGB devicetheming; do
     [[ -d "$CONFIG_HOME/$d" ]] || continue
@@ -65,9 +78,22 @@ for d in hypr waybar quickshell foot kitty rofi dunst wlogout fastfetch cava yaz
         --exclude '__pycache__' --exclude '*.pyc' --exclude '.git' \
         --exclude 'secrets.env' --exclude 'monitors.lua' \
         --exclude 'logs/' --exclude 'plugins/' --exclude 'profiles/rgb-current.json' \
+        "${profile_cfg_excludes[@]}" \
         "$CONFIG_HOME/$d/" "$REPO/config/$d/"
     ok "$d"
 done
+
+# Файлы профиля возвращаются в profiles/<имя>/config/.
+profile_cfg_count=0
+while IFS= read -r rel; do
+    src="$CONFIG_HOME/$rel"
+    [[ -e "$src" ]] || continue
+    dst="$PROFILE_DIR/config/$rel"
+    mkdir -p "$(dirname "$dst")"
+    rsync -a "$src" "$dst"
+    profile_cfg_count=$((profile_cfg_count + 1))
+done < <(profile_rel_list config)
+(( profile_cfg_count )) && ok "profiles/$PROFILE/config: $profile_cfg_count файлов"
 for f in starship.toml mimeapps.list; do
     [[ -f "$CONFIG_HOME/$f" ]] && cp -a "$CONFIG_HOME/$f" "$REPO/config/$f" && ok "$f"
 done
@@ -102,17 +128,48 @@ if [[ -f "$REPO/config/hypr/hyprland.lua" ]]; then
 fi
 
 # --- локальные скрипты ----------------------------------------------------
-say "Скрипты"
+say "Скрипты (профиль: $PROFILE)"
+profile_bin_excludes=()
+while IFS= read -r rel; do
+    profile_bin_excludes+=("--exclude=$rel")
+done < <(profile_rel_list local/bin)
+
 rsync -a \
     --exclude '__pycache__' --exclude '*.pyc' --exclude '*.bak-*' \
     --exclude 'agy' --exclude 'fd' --exclude 'vi' \
     --exclude 'hypr-session.bak*' \
     --exclude 'omegonel' \
+    "${profile_bin_excludes[@]}" \
     "$HOME/.local/bin/" "$REPO/local/bin/"
 # не тащим симлинки, бэкапы и тяжёлые бинарники
 find "$REPO/local/bin" -type l -delete
 find "$REPO/local/bin" -maxdepth 1 -type f -size +2M -delete
 ok "local/bin"
+
+# Команды профиля возвращаются в profiles/<имя>/local/bin/.
+profile_bin_count=0
+while IFS= read -r rel; do
+    src="$HOME/.local/bin/$rel"
+    [[ -e "$src" ]] || continue
+    dst="$PROFILE_DIR/local/bin/$rel"
+    mkdir -p "$(dirname "$dst")"
+    rsync -a "$src" "$dst"
+    profile_bin_count=$((profile_bin_count + 1))
+done < <(profile_rel_list local/bin)
+(( profile_bin_count )) && ok "profiles/$PROFILE/local/bin: $profile_bin_count команд"
+
+# --- данные профиля -------------------------------------------------------
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+profile_share_count=0
+while IFS= read -r rel; do
+    src="$DATA_HOME/$rel"
+    [[ -e "$src" ]] || continue
+    dst="$PROFILE_DIR/local/share/$rel"
+    mkdir -p "$(dirname "$dst")"
+    rsync -a "$src" "$dst"
+    profile_share_count=$((profile_share_count + 1))
+done < <(profile_rel_list local/share)
+(( profile_share_count )) && ok "profiles/$PROFILE/local/share: $profile_share_count файлов"
 
 # --- защита от утечек -----------------------------------------------------
 say "Проверка на секреты"

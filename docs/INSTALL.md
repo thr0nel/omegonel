@@ -122,6 +122,7 @@ Enter — выбрать; можно также ввести номер пунк
 | `--with-plymouth` | чёрная тема Plymouth (включает `--with-shutdown`) |
 | `--no-chsh` | не менять оболочку входа (zsh не станет основной) |
 | `--no-hw` | не трогать udev, группы и сервисы оборудования |
+| `--profile=NAME` | `desktop`, `laptop`, `phone` — переопределить профиль железа |
 | `--file-manager=NAME` | `yazi`, `dolphin`, `nautilus`, `thunar`, `pcmanfm`, `none` |
 | `--editor=NAME` | `nvim`, `code`, `zed`, `helix`, `kate`, `emacs`, `none` |
 | `--with-lyrics-asr` | скачать модель live-субтитров (≈57 МБ) |
@@ -133,6 +134,14 @@ Enter — выбрать; можно также ввести номер пунк
 | `--backup` | сохранить живые конфиги в репозиторий |
 | `--doctor` | диагностика системы |
 | `--help` | справка |
+
+Профиль железа (`desktop` / `laptop` / `phone`) установщик определяет сам:
+`aarch64`/`arm64` → `phone`, ноутбук или батарея `BAT*` → `laptop`, иначе
+`desktop`. Сначала ставится общее ядро, затем оверлей
+`profiles/<профиль>/`. Флаг `--profile=...` переопределяет детект — удобно
+для `--dry-run` на чужом железе. Подробности и правила —
+[`profiles/README.md`](../profiles/README.md), карта проекта —
+[`STRUCTURE.md`](STRUCTURE.md).
 
 Флаги нужны для автоматизации: без них открывается меню. Примеры:
 
