@@ -36,6 +36,7 @@ omegonel/
 | `config/systemd/user` | общие user-юниты (`omegonel-openrgb`, OOM-drop-in) |
 | `local/bin` | все общие команды (`omegonel`, `monbright`, `theming`, …) |
 | `scripts/hw-detect.sh` | профиль железа: форм-фактор, CPU, GPU, панель, батарея, Wi-Fi |
+| `scripts/lib-profile.sh` | общий детектор профиля для install/backup/diff |
 | `scripts/hw-setup.sh` | udev, группы, `i2c-dev`, microcode, сервисы оборудования |
 | `scripts/gen-monitors.sh` | генерация `monitors.lua` |
 
