@@ -1,0 +1,11 @@
+[Unit]
+Description=Kupfer power tuning (schedutil, EPP balance_power, GPU simple_ondemand)
+After=multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/kupfer-perf.sh
+
+[Install]
+WantedBy=multi-user.target

@@ -7,6 +7,8 @@
 #    * автологин пользователя на tty1 + автостарт Hyprland из login-shell
 #    * systemd-сервис touch2pointer (тач = курсор/клик + pinch = Ctrl+Wheel)
 #    * seatd (нужен Hyprland при запуске из TTY)
+#    * оптимизация системы: sysctl, journald в RAM, Wi-Fi powersave,
+#      schedutil/EPP/devfreq (kupfer-perf.service), отключение лишних сервисов
 #
 #  Требует root (запускается установщиком через sudo).
 #  Экранную клавиатуру wvkbd нужно собрать отдельно (AUR), если её нет.
@@ -147,6 +149,37 @@ install -Dm644 "$PROFILE_DIR/system/logind.d/20-omegonel-mobile.conf" \
 # Ждать online-сеть при загрузке телефону незачем, а энтропию даёт ядро.
 systemctl disable --now NetworkManager-wait-online.service haveged.service 2>/dev/null || true
 
+# 8) Системная оптимизация под телефон (применяется сама при установке):
+#    * sysctl: реже сброс на UFS, отключён NMI watchdog;
+#    * journald: журнал только в RAM (не изнашиваем UFS);
+#    * NetworkManager: Wi-Fi power save;
+#    * kupfer-perf.service: schedutil, EPP balance_power, GPU simple_ondemand;
+#    * выключение ненужных на телефоне сервисов (только если установлены).
+install -Dm644 "$PROFILE_DIR/system/sysctl.d/99-kupfer-perf.conf" \
+    /etc/sysctl.d/99-kupfer-perf.conf
+install -Dm644 "$PROFILE_DIR/system/systemd/journald.conf.d/10-kupfer.conf" \
+    /etc/systemd/journald.conf.d/10-kupfer.conf
+install -Dm644 "$PROFILE_DIR/system/NetworkManager/conf.d/99-kupfer-powersave.conf" \
+    /etc/NetworkManager/conf.d/99-kupfer-powersave.conf
+install -Dm755 "$PROFILE_DIR/scripts/kupfer-perf.sh" /usr/local/bin/kupfer-perf.sh
+install -Dm644 "$PROFILE_DIR/system/systemd/kupfer-perf.service" \
+    /etc/systemd/system/kupfer-perf.service
+systemctl daemon-reload
+systemctl enable --now kupfer-perf.service 2>/dev/null || true
+# Журнал переключаем на RAM сразу, без перезагрузки.
+systemctl restart systemd-journald 2>/dev/null || true
+# NetworkManager перечитывает конф (reload не рвёт активные соединения).
+systemctl reload NetworkManager 2>/dev/null || true
+
+# Лишние сервисы: печать, обнаружение в сети, обновления прошивок/пакетов.
+for unit in cups.service cups.socket cups.path \
+            avahi-daemon.service avahi-daemon.socket \
+            packagekit.service fwupd.service fwupd-refresh.timer; do
+    if systemctl list-unit-files "$unit" --no-legend 2>/dev/null | grep -q "^$unit[[:space:]]"; then
+        systemctl disable --now "$unit" >/dev/null 2>&1 || true
+    fi
+done
+
 udevadm control --reload 2>/dev/null || true
 systemctl daemon-reload
 sysctl --system >/dev/null 2>&1 || true
@@ -155,4 +188,4 @@ systemctl restart systemd-logind 2>/dev/null || true
 systemctl start systemd-zram-setup@zram0.service 2>/dev/null || true
 systemctl start dev-zram0.swap 2>/dev/null || true
 
-echo "mobile-setup: готово (autologin, touch2pointer, seatd, zram, сон)"
+echo "mobile-setup: готово (autologin, touch2pointer, seatd, zram, сон, оптимизация)"

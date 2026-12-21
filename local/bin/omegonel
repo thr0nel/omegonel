@@ -66,6 +66,7 @@ omegonel — rice Thr0nel / Ωonel
   omegonel touchpad [on|off]   Включить/выключить тачпад.
   omegonel touch-calibrate     Калибровка сенсора (3 касания углов).
   omegonel wvkbd-build         Собрать wvkbd с клавишей Win.
+  omegonel perf [--audit]      Оптимизация телефона: применить / аудит нагрузки.
   omegonel battery [status]    Батарея и лимит заряда (ASUS/ядро).
   omegonel power [profile]     quiet/balanced/performance (platform_profile).
   omegonel gpu-mode <cmd>      Переключение графики через supergfxctl (ASUS).
@@ -301,6 +302,28 @@ case "$cmd" in
         script="$REPO/profiles/phone/scripts/build-wvkbd-mobile.sh"
         [[ -x "$script" ]] || die "profiles/phone/scripts/build-wvkbd-mobile.sh не найден"
         exec bash "$script" "$@"
+        ;;
+    perf)
+        need_repo
+        script="$REPO/profiles/phone/scripts/kupfer-perf.sh"
+        audit="$REPO/profiles/phone/scripts/kupfer-audit.sh"
+        case "${1:-apply}" in
+            --audit|audit)
+                [[ -f "$audit" ]] || die "profiles/phone/scripts/kupfer-audit.sh не найден"
+                exec bash "$audit" "${@:2}"
+                ;;
+            apply|--apply)
+                [[ -f "$script" ]] || die "profiles/phone/scripts/kupfer-perf.sh не найден"
+                if (( EUID == 0 )); then
+                    exec bash "$script"
+                fi
+                have sudo || die "для применения оптимизации нужен sudo"
+                exec sudo bash "$script"
+                ;;
+            *)
+                die "использование: omegonel perf [--audit]"
+                ;;
+        esac
         ;;
     touchpad|touch)
         have touchpad-toggle || die "touchpad-toggle не найден (переустановите: omegonel install)"

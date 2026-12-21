@@ -69,6 +69,8 @@ omegonel path | edit       # репозиторий
 |---|---|
 | `omegonel hardware` | форм-фактор, CPU, все GPU, панель, батарея, ASUS, PWM |
 | `omegonel hardware --apply` | udev, группы, i2c-dev, nvidia modeset, microcode, сервисы |
+| `omegonel perf` | применить оптимизацию телефона (schedutil/EPP/devfreq, sudo) |
+| `omegonel perf --audit` | аудит нагрузки телефона: топ CPU/RSS, юниты, governor, температуры |
 | `omegonel power [quiet\|balanced\|performance]` | `platform_profile` и `power-profiles-daemon` |
 | `omegonel battery status` | заряд, состояние, лимит, профиль |
 | `omegonel battery limit 80` | ограничить заряд (ASUS/ядро); `off` — снять |

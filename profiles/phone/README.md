@@ -10,16 +10,19 @@ Arch Linux ARM + Hyprland 0.57). Профиль включается автом�
 | Путь | Что |
 |---|---|
 | `profile.sh` | хуки установщика: фильтр пакетов, отказ от GPU-драйверов, донастройка |
-| `config/` | оверлей на `~/.config`: `quickshell/dialer`, `weston`, user-юниты, `hypridle.conf` |
+| `config/` | оверлей на `~/.config`: `quickshell/dialer`, `weston`, лёгкий `waybar/config.jsonc`, user-юниты, `hypridle.conf` |
 | `local/bin/` | звонилка, модем, OSK, Power, стрим (`stream-pc`) |
-| `system/` | root-часть: `81voltd`, ModemManager, logind, udev, polkit, RTC |
-| `scripts/` | `mobile-setup.sh`, `build-wvkbd-mobile.sh`, `kupfer-rtc-sync.sh` |
+| `system/` | root-часть: `81voltd`, ModemManager, logind, udev, polkit, RTC, sysctl/journald/NetworkManager, `kupfer-perf.service` |
+| `scripts/` | `mobile-setup.sh`, `kupfer-perf.sh`, `kupfer-audit.sh`, `build-wvkbd-mobile.sh`, `kupfer-rtc-sync.sh` |
 
 ## Что делает установщик на телефоне
 
 * фильтрует пакеты, которых нет/они не нужны на aarch64:
   `linux`, `linux-headers`, `whisper-cpp`, `rfkill`, `sddm`, `uwsm`,
-  `alsa-ucm-conf`, `sof-firmware`;
+  `alsa-ucm-conf`, `sof-firmware`, а также десктопные `hyprlock`, `dunst`,
+  `cava`, `foot` и AUR `mpvpaper-git`;
+* выключает по умолчанию live-субтитры (`OMEGONEL_LYRICS_ASR=0`): whisper.cpp
+  на 6 потоках сильно греет телефон; включает обратно `--with-lyrics-asr`;
 * добавляет `pipewire-jack`, чтобы pacman не спрашивал провайдера jack;
 * **не меняет shell на zsh** (иначе не сработает автостарт Hyprland из
   `.bash_profile`); при этом терминалы запускают zsh явно
@@ -130,6 +133,42 @@ Volume Up будет переключать видимость squeekboard че�
   MAC ставит `bootmac-bluetooth.service` с таймаутом 20 с;
 * отключены `NetworkManager-wait-online.service` и `haveged.service`
   (загрузка и энтропия ядра).
+
+## Оптимизация применяется автоматически
+
+Всё, что можно сделать без ручных действий, `mobile-setup.sh` ставит и
+включает сам при установке профиля `phone`:
+
+* **CPU**: `schedutil` + `energy_performance_preference=balance_power`;
+  **GPU/шины**: devfreq `simple_ondemand`. Применяет `kupfer-perf.service`
+  (`/usr/local/bin/kupfer-perf.sh`) при загрузке; повторно —
+  `omegonel perf` (через `sudo`, идемпотентно);
+* **ядро** (`/etc/sysctl.d/99-kupfer-perf.conf`): реже сброс грязных страниц
+  на UFS (`dirty_writeback_centisecs=3000`, `laptop_mode=5`), отключён
+  `nmi_watchdog`, включена автогруппировка планировщика;
+* **журнал** (`/etc/systemd/journald.conf.d/10-kupfer.conf`): только в RAM
+  (`Storage=volatile`, лимит 24M) — меньше записи на флеш;
+* **Wi-Fi**: `wifi.powersave = 3` через
+  `/etc/NetworkManager/conf.d/99-kupfer-powersave.conf`;
+* **лишние сервисы** отключаются, только если установлены: `cups.*`,
+  `avahi-daemon.*`, `packagekit`, `fwupd`, `fwupd-refresh.timer`;
+  `sshd`, `NetworkManager`, `wpa_supplicant`, `seatd`, `upower`, `dbus`,
+  `ModemManager` не трогаются;
+* **rice**: на телефоне Hyprland без blur/shadow/анимаций с `vfr`
+  (`is_mobile` в `hyprland.lua`), не запускаются `nm-applet` и `openrgb`;
+  оверлей `config/waybar/config.jsonc` — без `sysinfo`/`mpris`/`battery`
+  с увеличенными интервалами; `lang.py` опрашивает раскладку раз в секунду;
+  `SysinfoOverlay` (Quickshell) не запускает bash, пока таблетка свёрнута.
+
+Проверить, что реально потребляет ресурсы, можно без root:
+
+```bash
+omegonel perf --audit
+```
+
+Скрипт покажет топ CPU/RSS, упавшие юниты, включённые сервисы, governor/EPP,
+devfreq, температуры, размер журнала, sysctl, Wi-Fi power save, живые опции
+Hyprland (`blur`, `shadow`, `animations`, `vfr`) и время загрузки.
 
 ## Стриминг игр с ПК
 
