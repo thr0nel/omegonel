@@ -37,6 +37,7 @@
 #      --with-plymouth    чёрная тема Plymouth (вместе с --with-shutdown)
 #      --with-autologin   автологин SDDM + hyprlock сразу после входа
 #      --no-chsh          не менять оболочку входа
+#      --profile=ИМЯ      desktop|laptop|phone — переопределить профиль железа
 #      --no-tui           без меню/прогресс-бара, обычный вывод
 #      --clean            удалять файлы, которых больше нет в репозитории
 #      --no-self-update   не делать git pull перед установкой
@@ -83,6 +84,12 @@ NO_CHSH_SET=0
 # Мобильные устройства (aarch64/arm64): телефон на mainline-ядре.
 IS_MOBILE=0
 case "$(uname -m 2>/dev/null)" in aarch64|arm64) IS_MOBILE=1 ;; esac
+# Профиль железа: desktop | laptop | phone. Определяется по железу, но его
+# можно переопределить флагом --profile=... (dry-run, отладка на чужой машине).
+PROFILE=""
+PROFILE_SET=0
+PROFILE_DIR=""
+PROFILE_WEIGHT=0
 NO_HW=0
 NO_TUI=0
 CLEAN=0
@@ -132,6 +139,7 @@ usage() {
   ./install.sh --with-autologin автологин SDDM + hyprlock после входа
   ./install.sh --no-self-update не делать git pull перед установкой
   ./install.sh --no-hw          не трогать udev/группы/сервисы оборудования
+  ./install.sh --profile=phone  профиль железа: desktop|laptop|phone
   ./install.sh --file-manager=dolphin   yazi|dolphin|nautilus|thunar|pcmanfm|none
   ./install.sh --editor=code            nvim|code|zed|helix|kate|emacs|none
   ./install.sh --with-lyrics-asr        скачать модель live-субтитров (≈57 МБ)
@@ -162,6 +170,8 @@ for arg in "$@"; do
         --with-autologin)          WITH_AUTOLOGIN=1 ;;
         --no-chsh)                 NO_CHSH=1; NO_CHSH_SET=1 ;;
         --no-hw)                   NO_HW=1 ;;
+        --profile=*)
+            PROFILE="${arg#*=}"; PROFILE_SET=1; SKIP_MENU=1 ;;
         --file-manager=*|--fm=*)
             FILE_MANAGER="${arg#*=}"; APPS_CHOICES_SET=1; SKIP_MENU=1 ;;
         --editor=*|--ed=*)
@@ -183,8 +193,72 @@ for arg in "$@"; do
     esac
 done
 
+# ---------------------------------------------------------------------------
+#  Профиль железа (desktop / laptop / phone)
+# ---------------------------------------------------------------------------
+#  hw-detect.sh только объявляет функции и ничего не печатает — его можно
+#  подключать до меню, чтобы профиль был известен сразу.
+if [[ -r "$REPO_DIR/scripts/hw-detect.sh" ]]; then
+    # shellcheck source=/dev/null
+    . "$REPO_DIR/scripts/hw-detect.sh"
+fi
+have_hw() { declare -F "$1" >/dev/null 2>&1; }
+
+detect_profile() {
+    if (( PROFILE_SET )); then
+        case "$PROFILE" in
+            desktop|laptop|phone) ;;
+            *)
+                printf 'install.sh: неизвестный профиль «%s» (desktop|laptop|phone)\n' "$PROFILE" >&2
+                exit 2
+                ;;
+        esac
+        return 0
+    fi
+    if (( IS_MOBILE )); then
+        PROFILE=phone
+        return 0
+    fi
+    if have_hw hw_is_laptop && hw_is_laptop; then
+        PROFILE=laptop
+        return 0
+    fi
+    if compgen -G "/sys/class/power_supply/BAT*" >/dev/null; then
+        PROFILE=laptop
+        return 0
+    fi
+    PROFILE=desktop
+}
+
+#  Хуки профиля: profiles/<имя>/profile.sh может объявить
+#  profile_filter_packages, profile_wants_vendor_packages, profile_post_install.
+#  Необъявленные хуки просто пропускаются.
+load_profile_hooks() {
+    PROFILE_DIR="$REPO_DIR/profiles/$PROFILE"
+    if [[ -r "$PROFILE_DIR/profile.sh" ]]; then
+        # shellcheck source=/dev/null
+        . "$PROFILE_DIR/profile.sh"
+    fi
+    PROFILE_WEIGHT=0
+    if profile_hook profile_post_install; then
+        PROFILE_WEIGHT=6
+    fi
+}
+
+profile_hook() { declare -F "$1" >/dev/null 2>&1; }
+
+# Путь к файлу профиля, если он там есть; иначе пустая строка.
+profile_file() {
+    local rel="$1"
+    [[ -n "$PROFILE_DIR" && -f "$PROFILE_DIR/$rel" ]] && printf '%s\n' "$PROFILE_DIR/$rel"
+    return 0
+}
+
+detect_profile
+load_profile_hooks
+
 # На телефоне смена shell на zsh ломает автологин/старт Hyprland из .bash_profile.
-if (( IS_MOBILE && ! NO_CHSH_SET )); then
+if [[ "$PROFILE" == phone ]] && (( ! NO_CHSH_SET )); then
     NO_CHSH=1
 fi
 
@@ -923,13 +997,8 @@ arch_like() {
     [[ -r /etc/os-release ]] && grep -qiE '^ID=arch|^ID_LIKE=.*arch' /etc/os-release
 }
 
-# Профиль железа: ноутбук/десктоп, все GPU, панель, батарея, ASUS, PWM.
-# Скрипт только объявляет функции и не печатает ничего при source.
-if [[ -r "$REPO_DIR/scripts/hw-detect.sh" ]]; then
-    # shellcheck source=/dev/null
-    . "$REPO_DIR/scripts/hw-detect.sh"
-fi
-have_hw() { declare -F "$1" >/dev/null 2>&1; }
+# Профиль железа (ноутбук/десктоп, все GPU, панель, батарея, ASUS, PWM)
+# подключается выше, до меню: см. блок «Профиль железа».
 
 SUDO=""
 setup_sudo() {
@@ -985,6 +1054,7 @@ show_summary() {
     printf '  %-12s %s\n' "Ядро" "$kernel"
     printf '  %-12s %s\n' "Сессия" "$session"
     printf '  %-12s %s\n' "Оболочка" "$shell"
+    printf '  %-12s %s\n' "Профиль" "$PROFILE${PROFILE_DIR:+ ($PROFILE_DIR)}"
     if have_hw hw_gpu_records; then
         printf '  %-12s %s\n' "Форм-фактор" "$(hw_form_factor)"
         printf '  %-12s %s\n' "Модель" "$(hw_model)"
@@ -1168,23 +1238,9 @@ install_official() {
     mapfile -t pkgs < <(read_list "$file")
     (( ${#pkgs[@]} )) || return 0
 
-    if (( IS_MOBILE )); then
-        local -a mobile_pkgs=()
-        local mp
-        for mp in "${pkgs[@]}"; do
-            case "$mp" in
-                # x86/desktop-only or conflicting with Kupfer device packages
-                linux|linux-headers|whisper-cpp|rfkill|sddm|uwsm|base|base-devel|alsa-ucm-conf|sof-firmware)
-                    continue ;;
-            esac
-            mobile_pkgs+=("$mp")
-        done
-        pkgs=("${mobile_pkgs[@]}")
-        # pacman иначе спросит провайдера jack и зависнет без TTY
-        pkgs+=(pipewire-jack)
-        # Экранная клавиатура Phosh: в extra, на телефоне работает через
-        # input-method-v2 (Hyprland >= 0.4x). wvkbd остаётся запасным вариантом.
-        pkgs+=(squeekboard)
+    # Профиль может отфильтровать пакеты и добавить свои (см. profiles/<имя>/profile.sh).
+    if profile_hook profile_filter_packages; then
+        mapfile -t pkgs < <(profile_filter_packages "${pkgs[@]}")
     fi
 
     say "Официальные пакеты: $(basename "$file") (${#pkgs[@]})"
@@ -1218,8 +1274,8 @@ dedupe_words() {
 }
 
 install_vendor_packages() {
-    if (( IS_MOBILE )); then
-        info "мобильное устройство: драйверы GPU/CPU не ставятся"
+    if profile_hook profile_wants_vendor_packages && ! profile_wants_vendor_packages; then
+        info "профиль $PROFILE: драйверы GPU/CPU не ставятся"
         return 0
     fi
     local cpu v vendor
@@ -1318,15 +1374,15 @@ install_hw_packages() {
         bluetooth=1
     fi
     if (( laptop || bluetooth )); then
-        install_official "$REPO_DIR/packages/rice-deps-hw-laptop.txt"
+        install_official "$(profile_file packages/rice-deps-hw-laptop.txt)"
     fi
 
     # asusctl нужен именно ноутбукам ASUS; на десктопных платах ASUS он лишний.
     if have_hw hw_is_asus && hw_is_asus && have_hw hw_is_laptop && hw_is_laptop; then
         say "ASUS: $(hw_model)"
-        install_official "$REPO_DIR/packages/rice-deps-hw-asus.txt"
+        install_official "$(profile_file packages/rice-deps-hw-asus.txt)"
         if have_hw hw_hybrid && hw_hybrid; then
-            install_aur "$REPO_DIR/packages/rice-deps-hw-asus-aur.txt"
+            install_aur "$(profile_file packages/rice-deps-hw-asus-aur.txt)"
         fi
     fi
 }
@@ -1586,6 +1642,43 @@ copy_file() {
     ok "$rel"
 }
 
+# Оверлей профиля: кладётся поверх ядра, файл профиля побеждает.
+# Ядро уже скопировано, поэтому здесь нет --delete.
+copy_profile_overlay() {
+    local p="$PROFILE_DIR" rc=0 f name
+    [[ -d "$p" ]] || return 0
+    if [[ -d "$p/config" ]]; then
+        say "Оверлей профиля $PROFILE → $CONFIG_HOME"
+        if have rsync; then
+            run rsync -a --exclude '__pycache__/' --exclude '*.pyc' --exclude '*.bak*' \
+                "$p/config/" "$CONFIG_HOME/" || rc=1
+        else
+            run cp -a "$p/config/." "$CONFIG_HOME/" || rc=1
+        fi
+        ok "config ($PROFILE)"
+    fi
+    if [[ -d "$p/local/bin" ]]; then
+        for f in "$p/local/bin"/*; do
+            [[ -f "$f" ]] || continue
+            name="$(basename "$f")"
+            backup_path "$LOCAL_BIN/$name"
+            run cp -a "$f" "$LOCAL_BIN/$name" || rc=1
+            (( DRY_RUN )) || chmod +x "$LOCAL_BIN/$name" || rc=1
+        done
+        ok "local/bin ($PROFILE)"
+    fi
+    if [[ -d "$p/local/share" ]]; then
+        run mkdir -p "$DATA_HOME" || rc=1
+        if have rsync; then
+            run rsync -a "$p/local/share/" "$DATA_HOME/" || rc=1
+        else
+            run cp -a "$p/local/share/." "$DATA_HOME/" || rc=1
+        fi
+        ok "local/share ($PROFILE)"
+    fi
+    return "$rc"
+}
+
 copy_configs() {
     say "Конфиги → $CONFIG_HOME"
     local rc=0
@@ -1662,6 +1755,9 @@ copy_configs() {
 
     # helper scripts that omegonel calls from the repo
     (( DRY_RUN )) || chmod +x "$REPO_DIR/scripts/"*.sh 2>/dev/null || true
+
+    # Профиль: оверлей поверх ядра (телефонные юниты, hypridle и т.п.).
+    copy_profile_overlay || rc=1
     return "$rc"
 }
 
@@ -2372,40 +2468,12 @@ install_runecast() {
     fi
 }
 
-install_mobile_setup() {
-    local script="$REPO_DIR/scripts/mobile-setup.sh"
-    [[ -x "$script" ]] || return 0
-    local user="${SUDO_USER:-$(id -un)}"
-    if (( DRY_RUN )); then
-        info "[dry-run] $SUDO bash $script --user $user"
-        return 0
-    fi
-    if $SUDO bash "$script" --user "$user"; then
-        ok "мобильный профиль настроен"
-    else
-        warn "mobile-setup завершился с ошибкой"
-    fi
-    configure_osk
-}
-
-# squeekboard берёт раскладки из GNOME input-sources. Пустой список = пустая
-# клавиатура ("No system layout present"), поэтому задаём us+ru один раз.
-configure_osk() {
-    (( IS_MOBILE )) || return 0
-    have squeekboard || return 0
-    (( DRY_RUN )) && { info "[dry-run] gsettings set org.gnome.desktop.input-sources sources"; return 0; }
-    local sources
-    sources="$(gsettings get org.gnome.desktop.input-sources sources 2>/dev/null || true)"
-    case "$sources" in
-        ""|"[]"|"@a(ss) []")
-            if gsettings set org.gnome.desktop.input-sources sources \
-                "[('xkb','us'),('xkb','ru')]" 2>/dev/null; then
-                ok "раскладки экранной клавиатуры: us, ru"
-            else
-                warn "не удалось задать раскладки squeekboard (нет сессии dconf)"
-            fi
-            ;;
-    esac
+# Донастройка профиля после конфигов: profiles/<имя>/profile.sh объявляет
+# profile_post_install (root-часть телефона, раскладки OSK и т.п.).
+install_profile_post() {
+    profile_hook profile_post_install || return 0
+    say "Профиль $PROFILE: донастройка"
+    profile_post_install
 }
 
 do_install() {
@@ -2425,7 +2493,7 @@ do_install() {
     (( WITH_RGB )) && total=$((total + 2))
     (( WITH_AUTOLOGIN )) && total=$((total + 2))
     (( WITH_RUNECAST )) && total=$((total + 20))
-    (( IS_MOBILE )) && total=$((total + 6))
+    (( PROFILE_WEIGHT )) && total=$((total + PROFILE_WEIGHT))
 
     progress_init "$total"
     progress_step "Сводка системы" 2 show_summary
@@ -2454,8 +2522,8 @@ do_install() {
     progress_step "Тема" 3 run_theme
     progress_step "Live-субтитры" 2 run_lyrics_asr
     progress_step "Команды" 2 install_command_stub
-    if (( IS_MOBILE )); then
-        progress_step "Мобильная настройка" 6 install_mobile_setup
+    if (( PROFILE_WEIGHT )); then
+        progress_step "Профиль $PROFILE" "$PROFILE_WEIGHT" install_profile_post
     fi
     if (( WITH_SHUTDOWN || REFRESH_SHUTDOWN )); then
         progress_step "Выключение (root)" 30 install_shutdown_root
@@ -2485,6 +2553,7 @@ do_update() {
     (( WITH_RGB )) && total=$((total + 2))
     (( WITH_AUTOLOGIN )) && total=$((total + 2))
     (( WITH_RUNECAST )) && total=$((total + 20))
+    (( PROFILE_WEIGHT )) && total=$((total + PROFILE_WEIGHT))
     progress_init "$total"
     progress_step "Сводка системы" 3 show_summary
     progress_step "Проверка зависимостей" 5 preflight
@@ -2500,6 +2569,9 @@ do_update() {
     progress_step "Тема" 10 run_theme
     progress_step "Live-субтитры" 2 run_lyrics_asr
     progress_step "Команды" 3 install_command_stub
+    if (( PROFILE_WEIGHT )); then
+        progress_step "Профиль $PROFILE" "$PROFILE_WEIGHT" install_profile_post
+    fi
     if (( WITH_SHUTDOWN || REFRESH_SHUTDOWN )); then
         progress_step "Выключение (root)" 30 install_shutdown_root
     fi
@@ -2653,7 +2725,7 @@ elif (( UI_TTY )); then
     banner
 fi
 
-log_line "selected: mode=$MODE packages=$DO_PACKAGES assume_yes=$ASSUME_YES dry_run=$DRY_RUN rgb=$WITH_RGB runecast=$WITH_RUNECAST runecast_firefox=$WITH_RUNECAST_FIREFOX shutdown=$WITH_SHUTDOWN plymouth=$WITH_PLYMOUTH no_chsh=$NO_CHSH no_hw=$NO_HW fm=$FILE_MANAGER editor=$EDITOR_CHOICE clean=$CLEAN verbose=$VERBOSE"
+log_line "selected: mode=$MODE profile=$PROFILE packages=$DO_PACKAGES assume_yes=$ASSUME_YES dry_run=$DRY_RUN rgb=$WITH_RGB runecast=$WITH_RUNECAST runecast_firefox=$WITH_RUNECAST_FIREFOX shutdown=$WITH_SHUTDOWN plymouth=$WITH_PLYMOUTH no_chsh=$NO_CHSH no_hw=$NO_HW fm=$FILE_MANAGER editor=$EDITOR_CHOICE clean=$CLEAN verbose=$VERBOSE"
 
 setup_sudo
 
