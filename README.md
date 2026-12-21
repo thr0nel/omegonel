@@ -482,15 +482,24 @@ devicetheming on|off|status|restore   # подсветка платы/кулер
 omegonel/
 ├── install.sh              # меню + общий прогресс-бар, лог в /tmp
 ├── thronel/new.txt         # ASCII-логотип установщика
-├── config/                 # копия ~/.config (только нужные каталоги)
+├── config/                 # ядро ~/.config (копия нужных каталогов)
 ├── home/.zshrc             # zsh без секретов
-├── local/bin/              # ВСЕ кастомные команды
-├── packages/               # пакеты: основные, железо, ноутбук, ASUS, AUR
-├── system/                 # железо, ядро, fstab, systemd, udev, версии
-├── docs/                   # INSTALL, HARDWARE, KEYBINDS, COMMANDS, ...
-└── scripts/                # backup/diff/doctor/gen-monitors/gpu-info/
+├── local/bin/              # общие кастомные команды
+├── packages/               # общие пакеты: база, железо, AUR
+├── scripts/                # backup/diff/doctor/gen-monitors/gpu-info/
                             # hw-detect (профиль) / hw-setup (udev, сервисы)
+├── profiles/               # всё, что зависит от класса железа
+│   ├── desktop/            # десктоп (ядро без добавок)
+│   ├── laptop/             # батарея, тачпад, подсветка, ASUS
+│   └── phone/              # телефоны aarch64: звонилка, модем, OSK
+├── system/                 # железо, ядро, fstab, systemd, udev, версии
+└── docs/                   # INSTALL, HARDWARE, KEYBINDS, COMMANDS, STRUCTURE, ...
 ```
+
+Профиль (`desktop` / `laptop` / `phone`) установщик определяет сам по железу:
+сначала ставится общее ядро, потом оверлей профиля. Карта проекта и правила,
+куда что класть, — [`docs/STRUCTURE.md`](docs/STRUCTURE.md) и
+[`profiles/README.md`](profiles/README.md).
 
 ---
 
