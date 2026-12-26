@@ -144,8 +144,8 @@ Volume Up будет переключать видимость squeekboard че�
   (`/usr/local/bin/kupfer-perf.sh`) при загрузке; повторно —
   `omegonel perf` (через `sudo`, идемпотентно);
 * **ядро** (`/etc/sysctl.d/99-kupfer-perf.conf`): реже сброс грязных страниц
-  на UFS (`dirty_writeback_centisecs=3000`, `laptop_mode=5`), отключён
-  `nmi_watchdog`, включена автогруппировка планировщика;
+  на UFS (`dirty_writeback_centisecs=3000`, `laptop_mode=5`), включена
+  автогруппировка планировщика;
 * **журнал** (`/etc/systemd/journald.conf.d/10-kupfer.conf`): только в RAM
   (`Storage=volatile`, лимит 24M) — меньше записи на флеш;
 * **Wi-Fi**: `wifi.powersave = 3` через

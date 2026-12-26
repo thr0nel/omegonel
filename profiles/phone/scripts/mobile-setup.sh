@@ -150,7 +150,7 @@ install -Dm644 "$PROFILE_DIR/system/logind.d/20-omegonel-mobile.conf" \
 systemctl disable --now NetworkManager-wait-online.service haveged.service 2>/dev/null || true
 
 # 8) Системная оптимизация под телефон (применяется сама при установке):
-#    * sysctl: реже сброс на UFS, отключён NMI watchdog;
+#    * sysctl: реже сброс грязных страниц на UFS;
 #    * journald: журнал только в RAM (не изнашиваем UFS);
 #    * NetworkManager: Wi-Fi power save;
 #    * kupfer-perf.service: schedutil, EPP balance_power, GPU simple_ondemand;
