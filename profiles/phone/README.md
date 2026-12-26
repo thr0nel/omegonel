@@ -156,8 +156,9 @@ Volume Up будет переключать видимость squeekboard че�
   `ModemManager` не трогаются;
 * **rice**: на телефоне Hyprland без blur/shadow/анимаций с `vfr`
   (`is_mobile` в `hyprland.lua`), не запускаются `nm-applet` и `openrgb`;
-  оверлей `config/waybar/config.jsonc` — без `sysinfo`/`mpris`/`battery`
-  с увеличенными интервалами; `lang.py` опрашивает раскладку раз в секунду;
+  оверлей `config/waybar/config.jsonc` — без `mpris`/`power-profiles-daemon`,
+  `sysinfo` и `battery` опрашиваются реже (5 и 60 с); `lang.py` опрашивает
+  раскладку раз в секунду;
   `SysinfoOverlay` (Quickshell) не запускает bash, пока таблетка свёрнута.
 
 Проверить, что реально потребляет ресурсы, можно без root:

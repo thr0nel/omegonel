@@ -1,9 +1,8 @@
 // Лёгкий Waybar для телефона (aarch64 / Adreno).
 // Оверлей поверх ядра config/waybar/config.jsonc: стили те же.
-// Убраны тяжёлые модули: sysinfo (опрос bash каждые 2 с), mpris
-// (playerctl каждую секунду), battery (батарея телефона не отдаёт
-// корректный capacity), power-profiles-daemon. Интервалы остальных
-// модулей увеличены — на телефоне каждый лишний запуск скрипта = нагрев.
+// Убраны тяжёлые/десктопные модули: mpris (playerctl каждую секунду) и
+// power-profiles-daemon. Плашки нагрузки (sysinfo) и заряда (battery)
+// оставлены, но опрашиваются реже — 5 и 60 секунд вместо 2 и 30.
 {
     "layer": "top",
     "position": "top",
@@ -15,9 +14,36 @@
     "margin-right": 26,
     "reload_style_on_change": true,
 
-    "modules-left": ["custom/clock", "custom/lang"],
+    "modules-left": ["custom/sysinfo", "custom/clock", "custom/lang"],
     "modules-center": ["custom/notifications", "ext/workspaces", "custom/audio_toggle"],
-    "modules-right": ["pulseaudio", "custom/modem", "custom/control"],
+    "modules-right": ["custom/battery", "pulseaudio", "custom/modem", "custom/control"],
+
+    // Нагрузка CPU/GPU: компактная таблетка, ЛКМ раскрывает RAM/TEMP.
+    // На телефоне опрос раз в 5 секунд (на десктопе 2 с) — вдвое меньше
+    // запусков bash и чтений sysfs.
+    "custom/sysinfo": {
+        "exec": "~/.config/waybar/scripts/sysinfo.sh",
+        "return-type": "json",
+        "interval": 5,
+        "signal": 8,
+        "format": "{}",
+        "tooltip": false,
+        "on-click": "~/.config/waybar/scripts/sysinfo_toggle.sh",
+        "on-click-right": "~/.config/waybar/scripts/toggle-gammastep"
+    },
+
+    // Батарея: на телефоне capacity врёт (bq27411), battery.sh нормализует.
+    // Раз в 60 секунд достаточно, заряд меняется медленно.
+    "custom/battery": {
+        "exec": "~/.config/waybar/scripts/battery.sh",
+        "return-type": "json",
+        "interval": 60,
+        "format": "{}",
+        "tooltip": true,
+        "hide-empty-text": true,
+        "on-click": "qs ipc -c desktop call control toggle",
+        "on-click-right": "qs ipc -c desktop call control toggle"
+    },
 
     // Часы: bash встроенным printf, обновление раз в секунду.
     "custom/clock": {
