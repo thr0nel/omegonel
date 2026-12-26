@@ -278,8 +278,6 @@ hl.config({
 		middle_click_paste = false,
 		key_press_enables_dpms = false,
 		mouse_move_enables_dpms = false,
-		-- VRR на тёплом/батарейном телефоне экономит энергию в простое.
-		vfr = is_mobile,
 	},
 })
 

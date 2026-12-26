@@ -77,8 +77,16 @@ hl.monitor({
 EOF
 }
 
+# Телефон: transform/scale берём из ~/.config/omegonel/mobile.conf, а не из
+# текущей сессии. Иначе после смены конфига/релоада можно зашить в monitors.lua
+# уже повёрнутый/немасштабированный режим (экран станет вертикальным).
+mobile_host=0
+case "$(uname -m 2>/dev/null)" in aarch64|arm64) mobile_host=1 ;; esac
+
 generated=""
-if [[ "$MODE" != default ]] && command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+if (( mobile_host )); then
+    generated="$(default_config)"
+elif [[ "$MODE" != default ]] && command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
     monitors_json="$(timeout 3 hyprctl monitors -j 2>/dev/null || true)"
     if [[ -n "$monitors_json" && "$monitors_json" != "[]" ]]; then
         generated="$(jq -r '
