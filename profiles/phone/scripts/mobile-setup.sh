@@ -166,10 +166,18 @@ install -Dm644 "$PROFILE_DIR/system/systemd/kupfer-perf.service" \
     /etc/systemd/system/kupfer-perf.service
 systemctl daemon-reload
 systemctl enable --now kupfer-perf.service 2>/dev/null || true
-# Журнал переключаем на RAM сразу, без перезагрузки.
+# Журнал переключаем на RAM сразу, без перезагрузки; старые логи на UFS
+# подрезаем, чтобы не занимали место.
 systemctl restart systemd-journald 2>/dev/null || true
+journalctl --vacuum-size=32M >/dev/null 2>&1 || true
 # NetworkManager перечитывает конф (reload не рвёт активные соединения).
 systemctl reload NetworkManager 2>/dev/null || true
+# wifi.powersave применяется при следующем подключении; для активного
+# интерфейса включаем power save сразу.
+for dev in /sys/class/net/wlan*; do
+    [[ -e "$dev" ]] || continue
+    iw dev "$(basename "$dev")" set power_save on 2>/dev/null || true
+done
 
 # Лишние сервисы: печать, обнаружение в сети, обновления прошивок/пакетов.
 for unit in cups.service cups.socket cups.path \

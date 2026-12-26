@@ -347,7 +347,8 @@ case "$cmd" in
         fi
         if have qs; then
             qs kill -c desktop >/dev/null 2>&1 || true
-            (nohup qs -n -d -c desktop >/dev/null 2>&1 &) || true
+            sleep 0.5
+            (setsid nohup qs -n -d -c desktop >/dev/null 2>&1 &) || true
             echo "omegonel: quickshell (desktop) перезапущен"
         fi
         ;;

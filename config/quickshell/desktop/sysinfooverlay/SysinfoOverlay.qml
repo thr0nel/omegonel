@@ -75,7 +75,11 @@ PanelWindow {
     // Пока режим compact — оверлею нечего показывать, и опрос не нужен:
     // иначе bash + hyprctl/jq запускались каждую секунду вхолостую.
     readonly property string sysinfoStateDir: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/waybar-sysinfo"
-    readonly property bool fullMode: (modeFile.text || "").trim() === "full"
+    property bool fullMode: false
+
+    function readMode() {
+        root.fullMode = (modeFile.text() || "").trim() === "full"
+    }
 
     FileView {
         id: modeFile
@@ -83,6 +87,9 @@ PanelWindow {
         path: root.sysinfoStateDir + "/mode"
         watchChanges: true
         printErrors: false
+
+        onFileChanged: reload()
+        onTextChanged: root.readMode()
     }
 
     Process {
@@ -119,6 +126,7 @@ PanelWindow {
     }
 
     Component.onCompleted: {
+        root.readMode()
         if (root.fullMode)
             poll.running = true
     }
