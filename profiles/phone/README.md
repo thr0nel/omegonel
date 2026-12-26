@@ -79,14 +79,14 @@ Arch Linux ARM + Hyprland 0.57). Профиль включается автом�
 
 По умолчанию — кастомная сборка `wvkbd` (`~/.local/bin/wvkbd-mobintl`),
 которую собирает `profiles/phone/scripts/build-wvkbd-mobile.sh`: верхний ряд
-`CTRL ESC ⇥ ↑ ↓ ← → Home Win`, цифровой ряд, высота 340 px в landscape,
-серые модификаторы и синий Enter. Volume Up показывает и прячет её.
+`CTRL ESC ⇥ ↑ ↓ ← → Home`, цифровой ряд, высота 340 px в landscape,
+кнопка 🌐 переключает English ↔ Русский (отдельные слои символов для обоих
+языков), `Win` в верхнем ряду — залипающий `Super`: `Win`+`Q` → терминал
+и т.п. Volume Up показывает и прячет её.
 
 ```bash
-omegonel wvkbd-build   # пересобрать (нужен sudo)
+omegonel wvkbd-build   # пересобрать (sudo нужен только если не хватает зависимостей)
 ```
-
-`Win` — залипающий `Super`: `Win`+`Q` → терминал и т.п.
 
 ### Альтернатива: squeekboard
 

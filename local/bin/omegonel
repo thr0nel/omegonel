@@ -65,7 +65,7 @@ omegonel — rice Thr0nel / Ωonel
   omegonel kbd <cmd>           Подсветка клавиатуры (ASUS и другие).
   omegonel touchpad [on|off]   Включить/выключить тачпад.
   omegonel touch-calibrate     Калибровка сенсора (3 касания углов).
-  omegonel wvkbd-build         Собрать wvkbd с клавишей Win.
+  omegonel wvkbd-build         Собрать wvkbd с Win и русской раскладкой.
   omegonel perf [--audit]      Оптимизация телефона: применить / аудит нагрузки.
   omegonel battery [status]    Батарея и лимит заряда (ASUS/ядро).
   omegonel power [profile]     quiet/balanced/performance (platform_profile).
